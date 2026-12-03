@@ -21,6 +21,10 @@ HDR=$'\033[1;38;5;16;107m'
 REPO_UTIL="https://raw.githubusercontent.com/K-a-R-e-N/Mihomo-Install-Script/main/mihomoutil.sh"
 REPO_API="https://api.github.com/repos/K-a-R-e-N/Mihomo-Install-Script/commits?path=mihomoutil.sh&per_page=1"
 SETUP_API="https://api.github.com/repos/K-a-R-e-N/Mihomo-Install-Script/commits?path=Mihomo-setup.sh&per_page=1"
+REPO_SETTINGS="https://raw.githubusercontent.com/K-a-R-e-N/Mihomo-Install-Script/main/settings.env"
+SETTINGS_LOCAL="/etc/mihomo/settings.env"
+# Резервный адрес генератора WARP; актуальный живёт в settings.env на GitHub
+WARP_GENERATOR_URL="https://generator-config-warp.vercel.app"
 
 CONF=/etc/mihomo
 SLOT1=$CONF/warp_1.yaml
@@ -179,7 +183,7 @@ if [ -t 1 ] && [ -n "$PS1" ]; then
   if [ "$(grep '^mode:' /etc/mihomo/config.yaml 2>/dev/null | awk '{print $2}')" = "global" ]; then
     m="весь трафик через туннель"
   fi
-  printf "\033[1;36m[Mihomo]\033[0m\n \033[1;37mVPN-туннель:\033[0m ${mc}%s\033[0m, \033[1;36m%s\033[0m \033[0;90m|\033[0m \033[0;36mУправление:\033[0m \033[4;36mmihomoutil\033[0m\n" "$s" "$m"
+  printf "\033[1;38;5;208m[Mihomo]\033[0m\n \033[1;37mVPN-туннель:\033[0m ${mc}%s\033[0m, \033[1;36m%s\033[0m \033[0;90m|\033[0m \033[0;36mУправление:\033[0m \033[4;38;5;208mmihomoutil\033[0m\n" "$s" "$m"
 fi
 EOF_INFO
 }
@@ -387,13 +391,26 @@ function SwitchProfile {
     sleep 2
 }
 
+# --- Адрес генератора WARP: settings.env с GitHub -> кеш на диске -> дефолт ---
+function load_settings {
+    local fetched
+    fetched=$(curl -4 -fsS --connect-timeout 4 --max-time 8 "$REPO_SETTINGS" 2>/dev/null)
+    if printf '%s' "$fetched" | grep -qE '^WARP_GENERATOR_URL="https?://[^"]+"[[:space:]]*$'; then
+        printf '%s\n' "$fetched" > "$SETTINGS_LOCAL" 2>/dev/null
+    fi
+    if [ -s "$SETTINGS_LOCAL" ]; then
+        source "$SETTINGS_LOCAL" 2>/dev/null
+    fi
+}
+
 function InputKeysSlot {
     local f="$1" num="$3" tmp first cmd j
+    load_settings
     while true; do
         clear
         FrameTitle " Профиль №$num — ВВОД КОНФИГУРАЦИИ "
         echo ""
-        echo -e "  Скопируйте ${GR}весь текст${RS} со страницы ${CY}warp-generation.github.io${RS}"
+        echo -e "  Скопируйте ${GR}весь текст${RS} со страницы ${CY}${WARP_GENERATOR_URL}${RS}"
         echo -e "  под кнопкой ${GR}Clash${RS} и вставьте сюда одним куском."
         echo -e "  Завершите ввод нажатием ${GR}Ctrl + D${RS}."
         echo -e "  ${DM}Скрипт сам вырежет нужный блок и очистит экран от лишнего текста.${RS}"
