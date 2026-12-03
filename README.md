@@ -56,6 +56,7 @@ bash ~/Mihomo-Install-Script/Mihomo-setup.sh
 Установка без интерактивных вопросов (включается селективный режим обхода, шаг ввода ключей пропускается):
 
 ```bash
+git clone https://github.com/K-a-R-e-N/Mihomo-Install-Script
 bash ~/Mihomo-Install-Script/Mihomo-setup.sh --silent
 ```
 
