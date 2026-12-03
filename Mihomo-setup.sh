@@ -15,6 +15,10 @@ bg_header=$'\033[30;47m'
 
 REPO_RAW="https://raw.githubusercontent.com/K-a-R-e-N/Mihomo-Install-Script/main"
 REPO_API="https://api.github.com/repos/K-a-R-e-N/Mihomo-Install-Script/commits"
+SETTINGS_URL="$REPO_RAW/settings.env"
+SETTINGS_LOCAL="/etc/mihomo/settings.env"
+# Резервный адрес генератора WARP; актуальный живёт в settings.env на GitHub
+WARP_GENERATOR_URL="https://generator-config-warp.vercel.app"
 SILENT_INSTALL=false
 if [ "$1" = "--silent" ]; then
     SILENT_INSTALL=true
@@ -106,6 +110,17 @@ function info_line {
 local label="$1" value="$2" sp
 sp=$(printf '%*s' $(( 19 - $(charlen "$label") )) '')
 echo -e "           ${label}${sp}${value}"
+}
+# --- Адрес генератора WARP: settings.env с GitHub -> кеш на диске -> дефолт ---
+function load_settings {
+    local fetched
+    fetched=$(curl -4 -fsS --connect-timeout 4 --max-time 8 "$SETTINGS_URL" 2>/dev/null)
+    if printf '%s' "$fetched" | grep -qE '^WARP_GENERATOR_URL="https?://[^"]+"[[:space:]]*$'; then
+        printf '%s\n' "$fetched" | sudo tee "$SETTINGS_LOCAL" > /dev/null 2>&1
+    fi
+    if sudo test -s "$SETTINGS_LOCAL" 2>/dev/null; then
+        eval "$(sudo cat "$SETTINGS_LOCAL" 2>/dev/null)"
+    fi
 }
 # === END_OF_LIB ===
 
@@ -369,15 +384,15 @@ sudo tee /etc/profile.d/mihomoutil_motd.sh > /dev/null << 'EOF_INFO'
 # Информер MihomoUtil (создается установщиком Mihomo-setup.sh)
 if [ -t 1 ] && [ -n "$PS1" ]; then
   if systemctl is-active --quiet mihomo; then
-    s="работает"; mc="\033[92m"
+    s="РАБОТАЕТ"; mc="\033[92m"
   else
-    s="остановлен"; mc="\033[91m"
+    s="ОСТАНОВЛЕН"; mc="\033[91m"
   fi
-  m="обход по списку сайтов"
+  m="По списку сайтов"
   if [ "$(grep '^mode:' /etc/mihomo/config.yaml 2>/dev/null | awk '{print $2}')" = "global" ]; then
-    m="весь трафик через туннель"
+    m="Глобальный (весь трафик)"
   fi
-  printf "\033[1;36m[Mihomo]\033[0m\n \033[1;37mVPN-туннель:\033[0m ${mc}%s\033[0m\033[0;90m,\033[0m \033[1;36m%s\033[0m \033[0;90m|\033[0m \033[0;36mУправление:\033[0m \033[4;36mmihomoutil\033[0m\n" "$s" "$m"
+  printf "\033[36mMihomo:\033[0m VPN-туннель ${mc}%s\033[0m | Режим: %s | Панель: \033[4;36mmihomoutil\033[0m\n" "$s" "$m"
 fi
 EOF_INFO
 sudo chmod +x /etc/profile.d/mihomoutil_motd.sh
@@ -392,6 +407,7 @@ if [ "$SILENT_INSTALL" != true ]; then
     clear
     ZagolovokInstall
     echo ""
+    load_settings
     SubTitle "ИМПОРТ КОНФИГУРАЦИИ WARP"
     EXIST_PROFILE=""
     for i in 1 2 3 4 5; do
@@ -405,7 +421,7 @@ if [ "$SILENT_INSTALL" != true ]; then
         echo -e "    ${dim}При работающих ключах шаг можно пропустить (Enter или S).${reset}"
         echo ""
     fi
-    echo -e "    Скопируйте ${green}весь текст${reset} со страницы ${cyan}warp-generation.github.io${reset}"
+    echo -e "    Скопируйте ${green}весь текст${reset} со страницы ${cyan}${WARP_GENERATOR_URL}${reset}"
     echo -e "    под кнопкой ${green}Clash${reset} и вставьте сюда одним куском."
     echo -e "    Завершите ввод нажатием ${green}Ctrl + D${reset}."
     echo -e "    ${dim}Скрипт сам вырежет нужный блок и очистит экран от лишнего текста.${reset}"
@@ -496,6 +512,7 @@ if [ "$HAS_KEYS" != true ]; then
     echo ""
 else
     SurveyTop "ОПРОС ЗАБЛОКИРОВАННЫХ САЙТОВ НА ДОСТУПНОСТЬ"
+    echo ""
     FAILS=0
     TOTAL=0
     while read -r d; do
@@ -519,11 +536,13 @@ else
     else
         echo -e "      ${green}Доступных сайтов из списка всего: $TOTAL${reset}"
     fi
+    echo ""
     SurveyBottom
 fi
 
 echo ""
 InfoTop "ПОЛЕЗНАЯ ИНФОРМАЦИЯ"
+echo ""
 WARP_TXT="Не импортирован"; WARP_COL=$yellow
 if [ "$HAS_KEYS" = true ]; then WARP_TXT="Импортирован"; WARP_COL=$green; fi
 if [ "$START_MODE" = "global" ]; then MODE_TEXT="Глобальный режим"; else MODE_TEXT="По списку сайтов"; fi
@@ -546,6 +565,7 @@ info_line "Локация / Сеть:"  "$GEO_LINE"
 info_line "Режим обхода:"    "${green}${MODE_TEXT}${reset}"
 info_line "Конфиг WARP:"     "${WARP_COL}${WARP_TXT}${reset}"
 info_line "Запуск утилиты:"  "${green}mihomoutil${reset}  ${dim}(запуск из любого места)${reset}"
+echo ""
 InfoBottom
 echo ""
 echo -e "  ${cyan}══════════${reset}"
