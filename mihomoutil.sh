@@ -410,9 +410,12 @@ function InputKeysSlot {
         clear
         FrameTitle " Профиль №$num — ВВОД КОНФИГУРАЦИИ "
         echo ""
-        echo -e "  Скопируйте ${GR}весь текст${RS} со страницы ${CY}${WARP_GENERATOR_URL}${RS}"
-        echo -e "  под кнопкой ${GR}Clash${RS} и вставьте сюда одним куском."
-        echo -e "  Завершите ввод нажатием ${GR}Ctrl + D${RS}."
+        echo -e "  Перейдите на страницу ${CY}${WARP_GENERATOR_URL}${RS}"
+        echo -e "  Найдите раздел ${GR}Clash${RS} и под ним нажмите на кнопку ${GR}AWG 2.0${RS}."
+        echo -e "  Скопируйте весь текст со страницы и вставьте сюда одним куском."
+        echo ""
+        echo -e "  ${GR}[ Завершите ввод нажатием ${YL}Ctrl + D${RS}${GR} ]${RS}"
+        echo ""
         echo -e "  ${DM}Скрипт сам вырежет нужный блок и очистит экран от лишнего текста.${RS}"
         echo ""
         echo -e "  ${YL}Enter${RS} — пропустить этот шаг."
@@ -806,8 +809,13 @@ function Menu {
     local err_count=$(cat "$ERR_COUNT_FILE" 2>/dev/null || echo "0")
     local last_err=$(cat "$LAST_ERR_FILE" 2>/dev/null || echo "Ошибок нет")
     local n_dom=$(domains_list | grep -c .)
-    local geo=$(get_geo_line)
-    local geo_ip geo_info
+    local geo geo_ip geo_info
+    local spin_msg="  ${DM}Проверка соединения и сбор данных...${RS}"
+    ( while :; do for s in '⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏'; do printf '\r%s %s' "$spin_msg" "$s"; sleep 0.12; done; done ) & SPIN_GEO_PID=$!
+    geo=$(get_geo_line)
+    kill "$SPIN_GEO_PID" 2>/dev/null; wait "$SPIN_GEO_PID" 2>/dev/null
+    printf '\r\033[K'
+
     geo_ip=$(printf '%s' "$geo" | cut -f1)
     geo_info=$(printf '%s' "$geo" | cut -f2)
     local ssh_txt ssh_col
