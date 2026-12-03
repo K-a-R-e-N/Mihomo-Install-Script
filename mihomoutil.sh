@@ -20,7 +20,6 @@ HDR=$'\033[1;38;5;16;107m'
 
 REPO_UTIL="https://raw.githubusercontent.com/K-a-R-e-N/Mihomo-Install-Script/main/mihomoutil.sh"
 REPO_API="https://api.github.com/repos/K-a-R-e-N/Mihomo-Install-Script/commits?path=mihomoutil.sh&per_page=1"
-SETUP_API="https://api.github.com/repos/K-a-R-e-N/Mihomo-Install-Script/commits?path=Mihomo-setup.sh&per_page=1"
 REPO_SETTINGS="https://raw.githubusercontent.com/K-a-R-e-N/Mihomo-Install-Script/main/settings.env"
 SETTINGS_LOCAL="/etc/mihomo/settings.env"
 # Резервный адрес генератора WARP; актуальный живёт в settings.env на GitHub
@@ -35,7 +34,6 @@ SLOT5=$CONF/warp_5.yaml
 LINK=$CONF/warp.yaml
 RULES=$CONF/rules.yaml
 CFGS=$CONF/config.yaml
-SETUP_MARK=$CONF/.setup_commit
 UTIL_FILE=/usr/local/bin/mihomoutil
 ERR_COUNT_FILE=/tmp/mihomo_err_count
 LAST_ERR_FILE=/tmp/mihomo_last_err
@@ -742,23 +740,6 @@ function RunUpdateCore {
         rm -f "$tmp1"
     fi
     echo ""
-    echo -en "  ${DM}# #${RS} Проверка установщика Mihomo-setup.sh на GitHub... "
-    local setup_remote=$(env -i curl -s -H "Cache-Control: no-cache" --connect-timeout 10 "${SETUP_API}&nc=${nc}" 2>/dev/null | grep '"sha"' | head -n1 | cut -d'"' -f4)
-    local setup_local=$(cat "$SETUP_MARK" 2>/dev/null)
-    if [ -z "$setup_remote" ]; then
-        echo -e "${YL}[Нет связи]${RS}"
-    elif [ -z "$setup_local" ]; then
-        echo -e "${YL}[Нет метки]${RS}"
-        echo -e "        ${YL}Метка версии установщика не найдена. Один раз переустановите:${RS}"
-        echo -e "        ${YL}cd ~/Mihomo-Install-Script && git pull && sudo bash Mihomo-setup.sh${RS}"
-    elif [ "$setup_remote" = "$setup_local" ]; then
-        echo -e "${GR}[Готово]${RS}"
-        echo -e "        ${DM}Обновлений не обнаружено — у вас последняя версия${RS}"
-    else
-        echo -e "${YL}[Есть обновление]${RS}"
-        echo -e "        ${YL}Установщик обновился на GitHub. Для обновления выполните:${RS}"
-        echo -e "        ${YL}cd ~/Mihomo-Install-Script && git pull && sudo bash Mihomo-setup.sh${RS}"
-    fi
     echo ""
     pause
 }
