@@ -158,6 +158,18 @@ function get_act {
     printf '%s' "$_a"
 }
 function pause { local _p; echo -n "Нажмите Enter для возврата..."; read _p; }
+
+# --- Анимация ожидания: печатает точки, пока идёт проверка профиля ---
+PROGRESS_PID=""
+function start_progress {
+    ( while :; do printf '\xc2\xb7'; sleep 0.4; done ) & PROGRESS_PID=$!
+}
+function stop_progress {
+    [ -n "$PROGRESS_PID" ] && kill "$PROGRESS_PID" 2>/dev/null
+    wait "$PROGRESS_PID" 2>/dev/null
+    PROGRESS_PID=""
+    printf '\r\033[K'
+}
 function empty_slot_content {
     printf 'proxies:\n  - name: "EMPTY-SLOT-%s"\n    type: socks5\n    server: 127.0.0.1\n    port: 1\n' "$1"
 }
@@ -435,11 +447,14 @@ function SwitchProfile {
     local prev=$(active_slot)
     touch "$TEST_LOCK"
     ln -sfn "$f" "$LINK"
+    printf "  ${CY}Переключаюсь на Профиль №%s — жду подъём службы и проверяю связь ${RS}" "$t"
+    start_progress
     restart_q
     sleep 8
     local alive=1
     if [ -n "$(domains_list)" ] && ! profile_alive; then alive=0; fi
     save_slot_status "$t" "$alive"
+    stop_progress
     if [ "$alive" = "1" ]; then
         resume_autoswitch
         echo -e "  ${GR}[Готово] Активен Профиль №$t — проверка пройдена, служба перезапущена${RS}"
@@ -614,7 +629,8 @@ function CheckAllProfiles {
             continue
         fi
         filled=$((filled+1))
-        printf '  Профиль №%s ... проверяю...' "$i"
+        printf "  Профиль №%s ... ${CY}проверяю ${RS}" "$i"
+        start_progress
         if [ "$i" != "$prev" ]; then
             ln -sfn "$CONF/warp_${i}.yaml" "$LINK"
             restart_q
@@ -622,7 +638,7 @@ function CheckAllProfiles {
         fi
         if [ -n "$(domains_list)" ] && profile_alive; then res=1; else res=0; fi
         save_slot_status "$i" "$res"
-        printf '\r\033[K'
+        stop_progress
         if [ "$res" = "1" ]; then
             echo -e "  Профиль №$i ... ${GR}[ РАБОТАЕТ ]${RS}"; ok=$((ok+1))
         else
@@ -645,7 +661,7 @@ function ProfilesMenu {
         local a=$(active_slot) i pt sp pad st col
         echo ""
         echo -e "  ${BW}Сейчас активен:${RS} ${GR}Профиль №$a${RS}"
-        echo -e "  ${GR}●${RS} работает   ${RD}●${RS} не работает   ${GY}○${RS} ещё не проверялся"
+        echo -e "  ${DM}Последняя проверка:${RS}  ${GR}●${RS} работал   ${RD}●${RS} не работал   ${GY}○${RS} ещё не проверялся"
         echo ""
         local sst dot
         for i in 1 2 3 4 5; do
