@@ -329,7 +329,7 @@ EOF_INFO
 function HelpBody {
     echo -e "  ${CY}Панель управления:${RS} команда mihomoutil (без аргументов)"
     echo ""
-    echo -e "  ${DM}══ Сайты и режимы ══${RS}"
+    echo -e "  ${DM}── Сайты и режимы ──${RS}"
     echo -e "    --list            Показать текущую таблицу доменов из rules.yaml"
     echo -e "    --add [домен]     Внести адрес в обход (пример: --add google.com)"
     echo -e "    --remove [домен]  Убрать адрес из списка обхода"
@@ -338,14 +338,14 @@ function HelpBody {
     echo -e "    --mode-selective  Режим: обход только по списку сайтов"
     echo -e "    --mode-global     Режим: весь трафик"
     echo ""
-    echo -e "  ${DM}══ Профили и служба ══${RS}"
+    echo -e "  ${DM}── Профили и служба ──${RS}"
     echo -e "    --config-num1..5  Сделать активным Профиль №1-№5"
     echo -e "    --keys-1..5       Ввести/заменить ключи Профиля №1-№5"
     echo -e "    --start / --stop  Запустить / остановить фоновую службу шлюза"
     echo -e "    --enable / --disable  Автозапуск туннеля при загрузке системы"
     echo -e "    --ssh-enable / --ssh-disable  Информер статуса при SSH-входе"
     echo ""
-    echo -e "  ${DM}══ Обслуживание ══${RS}"
+    echo -e "  ${DM}── Обслуживание ──${RS}"
     echo -e "    --update          Обновить панель с GitHub (ядро не переустанавливается)"
     echo -e "    --logs            Живые логи ядра Mihomo в реальном времени"
     echo ""
@@ -932,9 +932,9 @@ function ProfilesMenu {
             echo -e "  ${dot} ${col}${sp}${st}  ${GY}|${RS}  ${GY}(${YL}$i$i${GY})${RS} ${YL}Изменить${RS} / ${RD}Удалить${RS}"
         done
         echo ""
-        echo -e "           ${DM}╔══════════════ Обозначение статусов ══════════════╗${RS}"
-        echo -e "           ${DM}║${RS}  ${GR}●${RS} работал   ${RD}●${RS} не работал   ${GY}○${RS} ещё не проверялся  ${DM}║${RS}"
-        echo -e "           ${DM}╚══════════════════════════════════════════════════╝${RS}"
+        echo -e "           ${DM}┌────────────── Обозначение статусов ──────────────┐${RS}"
+        echo -e "           ${DM}│${RS}  ${GR}●${RS} работал   ${RD}●${RS} не работал   ${GY}○${RS} ещё не проверялся  ${DM}│${RS}"
+        echo -e "           ${DM}└──────────────────────────────────────────────────┘${RS}"
         echo ""
         echo -e "  ${GY}(${BW}6${GY})${RS} ${WT}Проверить все профили${RS} ${GY}(какой живой)${RS}"
         echo -e "  ${GY}(${BW}0${GY})${RS} ${WT}Назад${RS} ${GY}(или Enter)${RS}"
@@ -1044,7 +1044,7 @@ function LogsScreen {
     stty -echoctl
     journalctl -u mihomo.service -f --no-pager
     stty echoctl
-    printf '\n\033[36m══════════════════════════════════════════════════\033[0m\n'
+    printf '\n\033[36m──────────────────────────────────────────────────\033[0m\n'
     pause
 }
 
@@ -1247,7 +1247,7 @@ function Menu {
     fi
 
     local div fill
-    div=$(printf '%.0s═' $(seq 1 78))
+    div=$(printf '%.0s─' $(seq 1 78))
     echo -e " ${GY}${div}${RS}"
     echo -e "  ${WT}Статус Mihomo: ${st_col}${st_txt}${RS} ${GY}|${RS} ${WT}Автозапуск: ${au_col}${au_txt}${RS} ${GY}|${RS} ${WT}Инфо-строка по SSH: ${ssh_col}${ssh_txt}${RS}"
     echo -e " ${GY}${div}${RS}"
@@ -1330,10 +1330,7 @@ function Menu {
     echo -e "  ${GY}(${BW}7${GY})${RS} ${WT}Настройки (туннель, автозапуск, SSH-информер)${RS}"
     echo ""
     echo -e " ${GY}${div}${RS}"
-    local keys_txt="[T]-Проверка обхода  [L]-Логи  [U]-Обновление  [H]-Справка"
-    local exit_txt="[E], [Enter]-Выход"
-    local padf=$(( 78 - $(charlen "$keys_txt") - $(charlen "$exit_txt") )); [ "$padf" -lt 1 ] && padf=1
-    echo -e " ${GY}[${BW}T${GY}]${WT}-${GR}Проверка обхода${RS}  ${GY}[${BW}L${GY}]${WT}-Логи${RS}  ${GY}[${BW}U${GY}]${WT}-Обновление${RS}  ${GY}[${BW}H${GY}]${WT}-Справка${RS}$(printf '%*s' "$padf" '')${GY}[${BW}E${GY}]${WT},${GY}[${BW}Enter${GY}]${WT}-${RD}Выход${RS}"
+    echo -e " ${GY}[${BW}E${GY}]${WT},${GY}[${BW}Enter${GY}]${WT}-${RD}Выход${RS}   ${GY}[${BW}T${GY}]${WT}-${GR}Проверка обхода${RS} ${GY}[${BW}L${GY}]${WT}-Логи ${GY}[${BW}U${GY}]${WT}-Обновление ${GY}[${BW}H${GY}]${WT}-Справка${RS}"
     echo -e " ${GY}${div}${RS}"
     echo ""
 }
