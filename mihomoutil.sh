@@ -687,7 +687,8 @@ function ClearAll {
 
 
 function CheckAllProfiles {
-    local i prev=$(active_slot) ok=0 filled=0 res
+    local i prev=$(active_slot) ok=0 filled=0 res dfill
+    dfill=$(printf '%.0s.' $(seq 1 18))
     touch "$TEST_LOCK"
     echo ""
     echo -e "  ${BW}Проверка всех профилей — тест каждого через туннель${RS}"
@@ -695,12 +696,12 @@ function CheckAllProfiles {
     echo ""
     for i in 1 2 3 4 5; do
         if ! is_filled "$CONF/warp_${i}.yaml"; then
-            echo -e "  Профиль №$i ... ${GY}[ ПУСТ — пропущен ]${RS}"
+            echo -e "  Профиль №$i ${dfill} ${GY}[ ПУСТ — пропущен ]${RS}"
             clear_slot_status "$i"
             continue
         fi
         filled=$((filled+1))
-        start_progress "Профиль №$i — проверяю"
+        start_progress "  Профиль №$i ${dfill} ${YL}проверяю${RS}"
         if [ "$i" != "$prev" ]; then
             ln -sfn "$CONF/warp_${i}.yaml" "$LINK"
             restart_q
@@ -710,9 +711,9 @@ function CheckAllProfiles {
         save_slot_status "$i" "$res"
         stop_progress
         if [ "$res" = "1" ]; then
-            echo -e "  Профиль №$i ... ${GR}[ РАБОТАЕТ ]${RS}"; ok=$((ok+1))
+            echo -e "  Профиль №$i ${dfill} ${GR}[ РАБОТАЕТ ]${RS}"; ok=$((ok+1))
         else
-            echo -e "  Профиль №$i ... ${RD}[ НЕ РАБОТАЕТ ]${RS}"
+            echo -e "  Профиль №$i ${dfill} ${RD}[ НЕ РАБОТАЕТ ]${RS}"
         fi
     done
     ln -sfn "$CONF/warp_${prev}.yaml" "$LINK"
