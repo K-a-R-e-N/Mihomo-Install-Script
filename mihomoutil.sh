@@ -493,7 +493,7 @@ function FullCheckMenu {
     fi
     rm -f /tmp/mihomo_site_code_* 2>/dev/null
     echo -e "  Опрос сайтов через порт шлюза ${CY}$PROXY_PORT${RS} (VPN-интерфейс)"
-    echo -e "  ${DM}Для досрочной остановки нажмите${RS} ${YL}Q${RS} ${DM}(или Esc)${RS}"
+    echo -e "  ${DM}Для досрочной остановки —${RS} ${YL}Q${RS} ${DM}(или Esc), живые логи —${RS} ${YL}L${RS}"
     echo ""
     for d in "${doms[@]}"; do
         printf '  %-24s %s[ проверка... ]%s\n' "$d" "$GY" "$RS"
@@ -521,6 +521,13 @@ function FullCheckMenu {
                 stopped=1
                 for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done
                 break ;;
+            l|L|д|Д)
+                for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done
+                printf '\r\033[K'
+                rm -f /tmp/mihomo_site_code_* 2>/dev/null
+                LogsScreen
+                FullCheckMenu
+                return ;;
         esac
         [ "$done_n" -eq "$total" ] && break
         frame=$(( (frame+1) % 10 ))
@@ -559,6 +566,10 @@ function FullCheckMenu {
     echo ""
     if [ "$stopped" = "1" ]; then
         echo -e "  ${YL}Остановлено досрочно: проверено $((ok_n+fails+dead_n)) из ${total} сайтов${RS}"
+    elif [ "$fails" -gt 0 ] && [ "$ok_n" -gt "$fails" ]; then
+        echo -e "  ${GR}Итог: туннель работает — доступно $ok_n из ${total}${RS}"
+        echo -e "  ${YL}Недоступны: $fails — детали в клавише L (живые логи ядра)${RS}"
+        [ "$dead_n" -gt 0 ] && echo -e "  ${DM}Мёртвых (не отвечают даже напрямую): ${dead_n} — в сбои не учтены${RS}"
     elif [ "$fails" -gt 0 ]; then
         echo -e "  ${RD}Итог: СБОЕВ $fails из ${total}. Детали — клавиша L (живые логи ядра)${RS}"
         [ "$dead_n" -gt 0 ] && echo -e "  ${DM}Мёртвых (не отвечают даже напрямую): ${dead_n} — в сбои не учтены${RS}"
@@ -1243,15 +1254,16 @@ function Menu {
             n_live=$((n_live+1))
         fi
     done < <(domains_list)
-    if [ "$err_count" -gt 0 ]; then
+    if [ "$err_count" -gt 0 ] && [ "$err_count" -ge "$n_live" ]; then
         echo -e "  ${BW}VPN-туннель: ${RD}ПРОБЛЕМЫ${RS} ${GY}(сбоев: ${err_count}, последний: ${last_err})${RS}"
         if [ -f "$AUTO_PAUSE" ]; then
             echo -e "              ${YL}Автоподбор профиля на паузе — выберите профиль вручную (пункт 5)${RS}"
-        elif [ "$n_live" -gt 0 ] && [ "$err_count" -eq "$n_live" ]; then
-            echo -e "              ${YL}Не открывается ни один сайт — устарели ключи WARP (пункт 5)${RS}"
         else
-            echo -e "              ${YL}Для повторной проверки нажмите клавишу T${RS}"
+            echo -e "              ${YL}Не открывается ни один сайт — устарели ключи WARP (пункт 5)${RS}"
         fi
+    elif [ "$err_count" -gt 0 ]; then
+        echo -e "  ${BW}VPN-туннель: ${GR}РАБОТАЕТ${RS} ${GY}(недоступны: ${last_err} — похоже, проблема на стороне сайта, не туннеля)${RS}"
+        echo -e "              ${YL}Для повторной проверки нажмите клавишу T${RS}"
     else
         echo -e "  ${BW}VPN-туннель: ${GR}РАБОТАЕТ${RS} ${GY}(сбоев: 0)${RS}"
     fi
