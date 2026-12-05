@@ -126,6 +126,34 @@ function domains_list {
     sed -n "s/.*DOMAIN-SUFFIX,\([^']*\).*/\1/p" "$RULES" 2>/dev/null
 }
 function restart_q { systemctl restart mihomo > /dev/null 2>&1; }
+
+# --- Файлы состояния автоподбора и замок ручных проверок ---
+TEST_LOCK=/tmp/mihomo_test_lock
+AUTO_PAUSE=/tmp/mihomo_autopause
+AUTO_LAST_TRY=/tmp/mihomo_autolast
+
+function pause_autoswitch { touch "$AUTO_PAUSE" 2>/dev/null; }
+function resume_autoswitch { rm -f "$AUTO_PAUSE" "$AUTO_LAST_TRY" 2>/dev/null; }
+
+# --- Проверка живого интернета напрямую (мимо туннеля) ---
+function check_internet {
+    curl -4 -s -o /dev/null --connect-timeout 4 "https://www.gstatic.com/generate_204" 2>/dev/null
+}
+
+# --- Жив ли АКТИВНЫЙ профиль: тест до 3 доменов списка через туннель ---
+function profile_alive {
+    local n=0 cnt=0 d code domains
+    domains=$(domains_list)
+    [ -z "$domains" ] && return 1
+    for d in $domains; do
+        cnt=$((cnt+1)); [ "$cnt" -gt 3 ] && break
+        code=$(curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 4 "https://$d" 2>/dev/null)
+        if [ "$code" = "200" ] || [ "$code" = "301" ] || [ "$code" = "302" ] || [ "$code" = "403" ]; then
+            n=$((n+1))
+        fi
+    done
+    [ "$n" -gt 0 ]
+}
 function get_act {
     local _a
     read -rp "  ${BW}Действие:${RS} " _a
@@ -136,77 +164,59 @@ function pause { local _p; echo -n "Нажмите Enter для возврата
 function empty_slot_content {
     printf 'proxies:\n  - name: "EMPTY-SLOT-%s"\n    type: socks5\n    server: 127.0.0.1\n    port: 1\n' "$1"
 }
-AUTO_PAUSE_FILE=/tmp/mihomo_autoswitch_paused
-AUTO_TRY_FILE=/tmp/mihomo_autoswitch_try
-AUTO_ORIG_FILE=/tmp/mihomo_autoswitch_orig
-function autoswitch_paused { [ -f "$AUTO_PAUSE_FILE" ]; }
-function pause_autoswitch  { touch "$AUTO_PAUSE_FILE"; rm -f "$AUTO_TRY_FILE" "$AUTO_ORIG_FILE"; }
-function resume_autoswitch { rm -f "$AUTO_PAUSE_FILE" "$AUTO_TRY_FILE" "$AUTO_ORIG_FILE"; }
-
-function autoswitch_attempt {
-    # Сеть вообще живёт? Прямой запрос мимо туннеля — если нет, профили не при чём
-    curl -4 -s -o /dev/null --connect-timeout 4 "http://www.gstatic.com/generate_204" || return 0
-    local orig=$(active_slot) cand d code work
-    for cand in 1 2 3 4 5; do
-        [ "$cand" = "$orig" ] && continue
-        is_filled "$CONF/warp_${cand}.yaml" || continue
-        echo "$orig" > "$AUTO_ORIG_FILE"
-        echo "$(date +%s)" > "$AUTO_TRY_FILE"
-        ln -sfn "$CONF/warp_${cand}.yaml" "$LINK"
-        restart_q
-        sleep 8
-        # Проверка нового профиля: до 3 доменов через туннель
-        work=0
-        for d in $(domains_list | head -n 3); do
-            code=$(curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 3 "https://$d")
-            case "$code" in 200|301|302|403) work=1; break ;; esac
-            sleep 1
-        done
-        if [ "$work" = "1" ]; then
-            echo "0" > "$ERR_COUNT_FILE"
-            echo "Ошибок нет" > "$LAST_ERR_FILE"
-            rm -f "$AUTO_ORIG_FILE"
-        else
-            # Новый профиль мёртв: откат на исходный и пауза до ручного вмешательства
-            ln -sfn "$CONF/warp_${orig}.yaml" "$LINK"
-            restart_q
-            pause_autoswitch
-        fi
-        return
-    done
-}
-
 function BackgroundWatchdog {
     while true; do
         [ -f "$RULES" ] || { sleep 5; continue; }
+        # замок ручных проверок (свежее 5 минут) — сторож молчит
+        if [ -f "$TEST_LOCK" ] && [ $(( $(date +%s) - $(stat -c %Y "$TEST_LOCK" 2>/dev/null || echo 0) )) -lt 300 ]; then
+            sleep 5; continue
+        fi
         local domains=$(domains_list)
         if [ -z "$domains" ]; then echo "0" > "$ERR_COUNT_FILE"; sleep 5; continue; fi
-        local ndom=$(echo $domains | wc -w)
-        local current_errors=0 last_failed_domain=""
+        local current_errors=0 last_failed_domain="" d code
         for d in $domains; do
-            local code=$(curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 3 "https://$d")
+            code=$(curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 3 "https://$d" 2>/dev/null)
             if [ "$code" != "200" ] && [ "$code" != "301" ] && [ "$code" != "302" ] && [ "$code" != "403" ]; then
                 current_errors=$((current_errors + 1)); last_failed_domain="$d"
             fi
             sleep 2
         done
         echo "$current_errors" > "$ERR_COUNT_FILE"
-        if [ "$current_errors" -eq 0 ]; then
-            echo "Ошибок нет" > "$LAST_ERR_FILE"
-        else
+        if [ "$current_errors" -gt 0 ]; then
             echo "$last_failed_domain" > "$LAST_ERR_FILE"
-            # Автоподбор: только при полном отказе, не на паузе и не чаще раза в час
-            if [ "$current_errors" -eq "$ndom" ] && ! autoswitch_paused; then
-                local now=$(date +%s) last=0
-                [ -f "$AUTO_TRY_FILE" ] && last=$(cat "$AUTO_TRY_FILE" 2>/dev/null || echo 0)
-                if [ $(( now - last )) -ge 3600 ]; then
-                    autoswitch_attempt
+            local n_all=$(printf '%s\n' "$domains" | grep -c .)
+            # автоподбор: только при ПОЛНОМ отказе, не на паузе, не чаще раза в час
+            if [ "$current_errors" -eq "$n_all" ] && [ ! -f "$AUTO_PAUSE" ] \
+               && { [ ! -f "$AUTO_LAST_TRY" ] || [ $(( $(date +%s) - $(cat "$AUTO_LAST_TRY" 2>/dev/null || echo 0) )) -ge 3600 ]; }; then
+                date +%s > "$AUTO_LAST_TRY"
+                # сначала проверить: жив ли вообще интернет (мимо туннеля)
+                if ! check_internet; then sleep 5; continue; fi
+                local a=$(active_slot) cand ok=0 newslot=""
+                for cand in 1 2 3 4 5; do
+                    [ "$cand" = "$a" ] && continue
+                    is_filled "$CONF/warp_${cand}.yaml" || continue
+                    ln -sfn "$CONF/warp_${cand}.yaml" "$LINK"
+                    restart_q
+                    sleep 8
+                    if profile_alive; then ok=1; newslot="$cand"; break; fi
+                done
+                if [ "$ok" = "1" ]; then
+                    echo "0" > "$ERR_COUNT_FILE"
+                    echo "Ошибок нет" > "$LAST_ERR_FILE"
+                else
+                    # ничего не помогло: откат и пауза до ручного вмешательства
+                    ln -sfn "$CONF/warp_${a}.yaml" "$LINK"
+                    restart_q
+                    touch "$AUTO_PAUSE"
                 fi
             fi
+        else
+            echo "Ошибок нет" > "$LAST_ERR_FILE"
         fi
         sleep 5
     done
 }
+
 
 function install_informer {
     cat > "$INFORMER" << 'EOF_INFO'
@@ -423,10 +433,32 @@ function SwitchProfile {
         echo -e "  ${YL}[ВНИМАНИЕ] Профиль №$t уже активен — переключение не требуется${RS}"
         sleep 2; return
     fi
+    local prev=$(active_slot)
+    touch "$TEST_LOCK"
     ln -sfn "$f" "$LINK"
     restart_q
-    resume_autoswitch
-    echo -e "  ${GR}[Готово] Активен Профиль №$t, служба перезапущена${RS}"
+    sleep 8
+    local alive=1
+    if [ -n "$(domains_list)" ] && ! profile_alive; then alive=0; fi
+    if [ "$alive" = "1" ]; then
+        resume_autoswitch
+        echo -e "  ${GR}[Готово] Активен Профиль №$t — проверка пройдена, служба перезапущена${RS}"
+    else
+        echo ""
+        echo -e "  ${RD}[ВНИМАНИЕ] Профиль №$t не работает — сайты через туннель не открываются${RS}"
+        local ans
+        read -rp "  ${BW}ОСТАТЬСЯ на Профиле №$t (S) или ВЕРНУТЬСЯ на прежний (Enter)?${RS} " ans
+        ans=$(RU2EN "$ans")
+        if [ "$ans" = "s" ]; then
+            pause_autoswitch
+            echo -e "  ${YL}[Готово] Остались на Профиле №$t — автоподбор на паузе${RS}"
+        else
+            ln -sfn "$CONF/warp_${prev}.yaml" "$LINK"
+            restart_q
+            echo -e "  ${GR}[Готово] Вернулись на Профиль №$prev${RS}"
+        fi
+    fi
+    rm -f "$TEST_LOCK"
     sleep 2
 }
 
@@ -541,8 +573,8 @@ function InputKeysSlot {
         chmod 600 "$f" 2>/dev/null
         rm -f "$tmp" "$tmp.clean" "$tmp.out"
         clear
-        resume_autoswitch
         echo -e "  ${GR}[Готово] Ключи сохранены в Профиль №$num (прокси: $NPROXY)${RS}"
+        resume_autoswitch
         echo -e "  ${DM}Файл профиля: $f${RS}"
         sleep 2
         return 0
@@ -564,6 +596,40 @@ function ClearAll {
     sleep 2
 }
 
+
+function CheckAllProfiles {
+    local i prev=$(active_slot) ok=0 filled=0 res
+    touch "$TEST_LOCK"
+    echo ""
+    echo -e "  ${BW}Проверка всех профилей — тест каждого через туннель${RS}"
+    echo -e "  ${DM}Может занять до минуты; исходный профиль будет возвращён${RS}"
+    echo ""
+    for i in 1 2 3 4 5; do
+        if ! is_filled "$CONF/warp_${i}.yaml"; then
+            echo -e "  Профиль №$i ... ${GY}[ ПУСТ — пропущен ]${RS}"
+            continue
+        fi
+        filled=$((filled+1))
+        printf '  Профиль №%s ... проверяю...' "$i"
+        if [ "$i" != "$prev" ]; then
+            ln -sfn "$CONF/warp_${i}.yaml" "$LINK"
+            restart_q
+            sleep 6
+        fi
+        if [ -n "$(domains_list)" ] && profile_alive; then res=1; else res=0; fi
+        printf '\r\033[K'
+        if [ "$res" = "1" ]; then
+            echo -e "  Профиль №$i ... ${GR}[ РАБОТАЕТ ]${RS}"; ok=$((ok+1))
+        else
+            echo -e "  Профиль №$i ... ${RD}[ НЕ РАБОТАЕТ ]${RS}"
+        fi
+    done
+    ln -sfn "$CONF/warp_${prev}.yaml" "$LINK"
+    restart_q
+    echo ""
+    echo -e "  ${BW}Итог:${RS} рабочих из заполненных — ${GR}$ok из $filled${RS}. Активен Профиль №$prev (как до проверки)."
+    rm -f "$TEST_LOCK"
+}
 
 function ProfilesMenu {
     while true; do
@@ -592,6 +658,7 @@ function ProfilesMenu {
             echo -e "  ${col}${sp}${st}  ${GY}|${RS}  ${GY}(${YL}$i$i${GY})${RS} ${YL}Изменить${RS} / ${RD}Удалить${RS}"
         done
         echo ""
+        echo -e "  ${GY}(${BW}6${GY})${RS} ${WT}Проверить все профили${RS} ${GY}(какой живой)${RS}"
         echo -e "  ${GY}(${BW}0${GY})${RS} ${WT}Назад${RS} ${GY}(или Enter)${RS}"
         echo -e "                              ${GY}(${RD}C${GY})${RS} ${RD}Удалить ключи для всех профилей${RS}"
         echo ""
@@ -602,6 +669,7 @@ function ProfilesMenu {
             3) SwitchProfile 3 ;;
             4) SwitchProfile 4 ;;
             5) SwitchProfile 5 ;;
+            6) CheckAllProfiles ;;
             11) InputKeysSlot "$SLOT1" "Профиль №1" 1 && restart_q ;;
             22) InputKeysSlot "$SLOT2" "Профиль №2" 2 && restart_q ;;
             33) InputKeysSlot "$SLOT3" "Профиль №3" 3 && restart_q ;;
@@ -911,8 +979,10 @@ function Menu {
     fi
     if [ "$err_count" -gt 0 ]; then
         echo -e "  ${BW}VPN-туннель: ${RD}ПРОБЛЕМЫ${RS} ${GY}(сбоев: ${err_count}, последний: ${last_err})${RS}"
-        if autoswitch_paused; then
+        if [ -f "$AUTO_PAUSE" ]; then
             echo -e "              ${YL}Автоподбор профиля на паузе — выберите профиль вручную (пункт 5)${RS}"
+        elif [ "$n_dom" -gt 0 ] && [ "$err_count" -eq "$n_dom" ]; then
+            echo -e "              ${YL}Не открывается ни один сайт — устарели ключи WARP (пункт 5)${RS}"
         else
             echo -e "              ${YL}Для повторной проверки нажмите клавишу T${RS}"
         fi
