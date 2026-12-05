@@ -121,8 +121,6 @@ AUTO_LAST_TRY=/tmp/mihomo_autolast
 # --- Память о последней проверке профилей: 1=работает, 0=нет, нет записи=не проверялся ---
 SLOT_STATUS_FILE=$CONF/.slot_status
 SLOT_STATUS_TIME=$CONF/.slot_checked
-# --- Память о последней проверке сайтов: ok=доступен, fail=нет, нет записи=не проверялся ---
-SITE_STATUS_FILE=$CONF/.site_status
 # --- Перенос памяти статусов из /tmp (старое расположение) ---
 if [ -f /tmp/mihomo_slot_status ] && [ ! -f "$SLOT_STATUS_FILE" ]; then
     mv -f /tmp/mihomo_slot_status "$SLOT_STATUS_FILE" 2>/dev/null
@@ -311,58 +309,6 @@ function HelpScreen {
     pause
 }
 
-# --- Кружок статуса сайта из памяти: зелёный/красный/серый ---
-function site_dot {
-    local d="$1" st
-    st=$(awk -v D="$d" '$1==D{print $2}' "$SITE_STATUS_FILE" 2>/dev/null)
-    case "$st" in
-        ok)   printf '%s●%s' "$GR" "$RS" ;;
-        fail) printf '%s●%s' "$RD" "$RS" ;;
-        *)    printf '%s○%s' "$GY" "$RS" ;;
-    esac
-}
-function save_site_status {
-    local d="$1" st="$2"
-    [ -f "$SITE_STATUS_FILE" ] || : > "$SITE_STATUS_FILE"
-    if grep -q "^${d} " "$SITE_STATUS_FILE" 2>/dev/null; then
-        sed -i "s|^${d} .*|${d} ${st}|" "$SITE_STATUS_FILE"
-    else
-        printf '%s %s\n' "$d" "$st" >> "$SITE_STATUS_FILE"
-    fi
-}
-
-function SitesMenu {
-    while true; do
-        clear
-        FrameTitle " САЙТЫ В ОБХОДЕ "
-        echo ""
-        local doms=() d n_dom
-        while IFS= read -r d; do [ -n "$d" ] && doms+=("$d"); done < <(domains_list)
-        n_dom=${#doms[@]}
-        if [ "$n_dom" -eq 0 ]; then
-            echo -e "  ${YL}Список пуст — добавьте домены в пунктах 2 и 3 главного меню${RS}"
-            echo ""
-            echo -e "  ${GY}(${BW}0${GY})${RS} ${DM}Назад (или Enter)${RS}"
-        else
-            for d in "${doms[@]}"; do
-                printf '  %b %s\n' "$(site_dot "$d")" "$d"
-            done
-            echo ""
-            echo -e "  ${DM}${GR}●${DM} работал   ${RD}●${DM} не работал   ○ ещё не проверялся${RS}"
-            echo ""
-            local pad=$(( 57 - 7 - $(charlen "Проверить доступность сайтов") )); [ "$pad" -lt 1 ] && pad=1
-            echo -e "  ${GY}(${BW}1${GY})${RS} ${WT}Проверить доступность сайтов${RS}$(printf '%*s' "$pad" '')${WT}[ ${CY}Доменов: ${n_dom}${RS} ${WT}]${RS}"
-            echo -e "  ${GY}(${BW}0${GY})${RS} ${DM}Назад (или Enter)${RS}"
-        fi
-        local a=$(get_act)
-        case "$a" in
-            1) [ "$n_dom" -gt 0 ] && FullCheckMenu ;;
-            ""|0) return ;;
-            *) echo -e "  ${RD}[ОШИБКА] Неверный ввод — повторите${RS}"; sleep 1 ;;
-        esac
-    done
-}
-
 function AddSiteMenu {
     local nd
     clear
@@ -462,10 +408,9 @@ function RemoveSiteMenu {
 
 function FullCheckMenu {
     clear
-    FrameTitle " САЙТЫ В ОБХОДЕ "
+    FrameTitle " СПИСОК САЙТОВ В ОБХОДЕ "
     echo ""
-    local doms=() d code pid key stopped=0
-    local n=0 ok_n=0 fails=0 total=0 si=0
+    local doms=() d code key total i done_n ok_n tmp pids=""
     while IFS= read -r d; do [ -n "$d" ] && doms+=("$d"); done < <(domains_list)
     total=${#doms[@]}
     if [ "$total" -eq 0 ]; then
@@ -474,52 +419,76 @@ function FullCheckMenu {
         pause; return
     fi
     echo -e "  Опрос сайтов через порт шлюза ${CY}$PROXY_PORT${RS} (VPN-интерфейс)"
-    echo -e "  ${DM}Для досрочной остановки нажмите${RS} ${YL}Q${RS} ${DM}(или Esc)${RS}"
+    echo -e "  ${DM}Для досрочной остановки и выхода нажмите${RS} ${YL}Q${RS} ${DM}(или Esc)${RS}"
     echo ""
-    local sp=( '⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏' )
-    for d in "${doms[@]}"; do
-        n=$((n+1))
-        si=0; stopped=0
-        printf '  %b %-28s проверяю %s ' "$(site_dot "$d")" "$d" "${sp[$si]}"
-        curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 6 "https://$d" > /tmp/mihomo_site_code 2>/dev/null &
-        pid=$!
-        while kill -0 "$pid" 2>/dev/null; do
-            key=""
-            read -r -s -n 1 -t 0.15 key
-            case "$key" in
-                q|Q|й|Й|$'\e') stopped=1 ;;
-            esac
-            if [ "$stopped" = "1" ]; then
-                kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
-                break
-            fi
-            si=$(( (si + 1) % 10 ))
-            printf '\r  %b %-28s проверяю %s ' "$(site_dot "$d")" "$d" "${sp[$si]}"
-        done
-        if [ "$stopped" = "1" ]; then
-            printf '\r  %b %-28s %s[ ОСТАНОВЛЕНО ]%s\n' "$(site_dot "$d")" "$d" "$YL" "$RS"
-            n=$((n-1))
-            break
-        fi
-        code=$(cat /tmp/mihomo_site_code 2>/dev/null)
-        case "$code" in
-            200|301|302|403)
-                printf '\r  %s● %-28s %s[ ДОСТУПЕН ]%s\n' "$GR" "$d" "$GR" "$RS"
-                save_site_status "$d" ok
-                ok_n=$((ok_n+1)) ;;
-            *)
-                printf '\r  %s● %-28s %s[ НЕДОСТУПЕН ]%s  %s(HTTP: %s)%s\n' "$RD" "$d" "$RD" "$RS" "$DM" "$code" "$RS"
-                save_site_status "$d" fail
-                fails=$((fails+1)) ;;
-        esac
+    tmp=$(mktemp -d)
+    # Все проверки уходят в фон сразу — таблица на экране уже с первой секунды
+    for i in "${!doms[@]}"; do
+        d="${doms[$i]}"
+        ( curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 6 "https://$d" > "$tmp/$i.code" 2>/dev/null ) &
+        pids="$pids $!"
     done
+    local si=0 stopped=0
+    local sp=( '⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏' )
+    while :; do
+        done_n=0; ok_n=0; i=0
+        for d in "${doms[@]}"; do
+            i=$((i+1))
+            if [ -f "$tmp/$((i-1)).code" ]; then
+                code=$(cat "$tmp/$((i-1)).code" 2>/dev/null)
+                done_n=$((done_n+1))
+                case "$code" in
+                    200|301|302|403)
+                        printf '  %-28s %s[ ДОСТУПЕН %5s ]%s\n' "$d" "$GR" "$code" "$RS"
+                        ok_n=$((ok_n+1)) ;;
+                    "")
+                        printf '  %-28s %s[ НЕДОСТУПЕН     ]%s\n' "$d" "$RD" "$RS" ;;
+                    *)
+                        printf '  %-28s %s[ НЕДОСТУПЕН %5s ]%s\n' "$d" "$RD" "$code" "$RS" ;;
+                esac
+            else
+                printf '  %-28s %s[ проверка %s     ]%s\n' "$d" "$YL" "${sp[$si]}" "$RS"
+            fi
+        done
+        [ "$done_n" -eq "$total" ] && break
+        key=""
+        read -r -s -n 1 -t 1 key
+        case "$key" in
+            q|Q|й|Й|$'\e') stopped=1; break ;;
+        esac
+        si=$(( (si + 1) % 10 ))
+        printf '\033[%dA' "$total"
+    done
+    if [ "$stopped" = "1" ]; then
+        kill $pids 2>/dev/null
+        wait $pids 2>/dev/null
+        printf '\033[%dA' "$total"
+        local j=0
+        for d in "${doms[@]}"; do
+            j=$((j+1))
+            if [ -f "$tmp/$((j-1)).code" ]; then
+                code=$(cat "$tmp/$((j-1)).code" 2>/dev/null)
+                case "$code" in
+                    200|301|302|403)
+                        printf '  %-28s %s[ ДОСТУПЕН %5s ]%s\n' "$d" "$GR" "$code" "$RS" ;;
+                    *)
+                        printf '  %-28s %s[ НЕДОСТУПЕН %5s ]%s\n' "$d" "$RD" "$code" "$RS" ;;
+                esac
+            else
+                printf '  %-28s %s[ ОСТАНОВЛЕНО    ]%s\n' "$d" "$YL" "$RS"
+            fi
+        done
+    fi
+    rm -rf "$tmp"
     echo ""
     if [ "$stopped" = "1" ]; then
-        echo -e "  ${YL}Остановлено досрочно: проверено ${n} из ${total} сайтов${RS}"
-    elif [ "$fails" -gt 0 ]; then
-        echo -e "  ${RD}Итог: СБОЕВ $fails из $n. Детали — клавиша L (живые логи ядра)${RS}"
+        echo -e "  ${YL}Проверка остановлена досрочно${RS}"
+        sleep 2
+        return
+    elif [ "$ok_n" -eq "$total" ]; then
+        echo -e "  ${GR}Итог: все $total сайтов доступны${RS}"
     else
-        echo -e "  ${GR}Итог: все $n сайтов доступны${RS}"
+        echo -e "  ${RD}Итог: СБОЕВ $((total-ok_n)) из $total. Детали — клавиша L (живые логи ядра)${RS}"
     fi
     echo ""
     pause
@@ -530,27 +499,50 @@ function VpnCheckMenu {
     FrameTitle " ПРОВЕРКА РАБОТОСПОСОБНОСТИ WARP VPN "
     echo ""
     local a=$(active_slot)
-    if [ -z "$(domains_list)" ]; then
-        echo -e "  ${YL}Список сайтов пуст — проверять нечего (пункты 2 и 3)${RS}"
-        echo ""
-        pause; return
-    fi
     if ! svc_on; then
         echo -e "  ${RD}Служба шлюза остановлена — туннель не работает${RS}"
         echo -e "  ${YL}Запустите её в пункте 7 (Настройки) и повторите проверку${RS}"
         echo ""
         pause; return
     fi
-    start_progress "Проверяю доступность сайтов через туннель — профиль №$a"
-    local alive=1
-    if ! profile_alive; then alive=0; fi
-    save_slot_status "$a" "$alive"
+    # Настоящая проверка туннеля: Cloudflare отвечает изнутри туннеля.
+    # warp=on/plus — WARP активен; warp=off — трафик уходит напрямую.
+    start_progress "Опрашиваю Cloudflare через туннель (профиль №$a)"
+    local trace warp_state warp_ip alive=1
+    trace=$(curl -4 -s --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 6 --max-time 12 "https://www.cloudflare.com/cdn-cgi/trace" 2>/dev/null)
+    warp_state=$(printf '%s' "$trace" | awk -F= '/^warp=/{print $2}' | head -n1)
+    warp_ip=$(printf '%s' "$trace" | awk -F= '/^ip=/{print $2}' | head -n1)
     stop_progress
-    if [ "$alive" = "1" ]; then
-        echo -e "  ${GR}[Готово] VPN-туннель работает — сайты через обход доступны${RS}"
-    else
-        echo -e "  ${RD}[ВНИМАНИЕ] VPN-туннель не работает — сайты через обход недоступны${RS}"
-        echo -e "  ${YL}Подробно по каждому сайту: раздел «Сайты в обходе»${RS}"
+    echo ""
+    case "$warp_state" in
+        on|plus)
+            echo -e "  WARP-туннель: ${GR}РАБОТАЕТ${RS} ${GY}($warp_state)${RS}"
+            if [ -n "$warp_ip" ]; then
+                echo -e "  Внешний IP через туннель: ${CY}$warp_ip${RS}"
+            fi
+            ;;
+        off)
+            echo -e "  WARP-туннель: ${RD}ВЫКЛЮЧЕН${RS} ${GY}(Cloudflare: warp=off — трафик идёт напрямую)${RS}"
+            alive=0
+            ;;
+        *)
+            echo -e "  WARP-туннель: ${RD}НЕ ОТВЕЧАЕТ${RS} ${GY}(порт $PROXY_PORT молчит — туннель не поднят)${RS}"
+            alive=0
+            ;;
+    esac
+    if [ -n "$(domains_list)" ]; then
+        start_progress "Проверяю сайты из вашего списка через туннель"
+        if ! profile_alive; then alive=0; fi
+        stop_progress
+        save_slot_status "$a" "$alive"
+        echo ""
+        if [ "$alive" = "1" ]; then
+            echo -e "  ${GR}[Готово] Сайты из списка открываются через туннель${RS}"
+        elif [ "$warp_state" = "on" ] || [ "$warp_state" = "plus" ]; then
+            echo -e "  ${YL}[ВНИМАНИЕ] WARP активен, но сайты не открываются — смотрите логи (клавиша L)${RS}"
+        else
+            echo -e "  ${RD}[ВНИМАНИЕ] VPN-туннель не работает — сайты через обход недоступны${RS}"
+        fi
     fi
     echo ""
     pause
@@ -1197,7 +1189,7 @@ function Menu {
     echo -e "  ${GY}(${BW}7${GY})${RS} ${WT}Настройки (туннель, автозапуск, SSH-информер)${RS}"
     echo ""
     echo -e " ${GY}${div}${RS}"
-    echo -e " ${GY}[${BW}E${GY}]${WT},${GY}[${BW}Enter${GY}]${WT}-${RD}Выход${RS}   ${GY}[${BW}T${GY}]${WT}-${GR}Проверка обхода${RS} ${GY}[${BW}L${GY}]${WT}-Логи ${GY}[${BW}U${GY}]${WT}-Обновление ${GY}[${BW}H${GY}]${WT}-Справка${RS}"
+    echo -e " ${GY}[${BW}E${GY}]${WT},${GY}[${BW}Enter${GY}]${WT}-${RD}Выход${RS}   ${GY}[${BW}T${GY}]${WT}-${GR}Проверка WARP VPN${RS} ${GY}[${BW}L${GY}]${WT}-Логи ${GY}[${BW}U${GY}]${WT}-Обновление ${GY}[${BW}H${GY}]${WT}-Справка${RS}"
     echo -e " ${GY}${div}${RS}"
     echo ""
 }
@@ -1270,7 +1262,7 @@ while true; do
     Menu
     c=$(get_act)
     case "$c" in
-        1) SitesMenu ;;
+        1) FullCheckMenu ;;
         2) AddSiteMenu ;;
         3) BulkEditMenu ;;
         4) RemoveSiteMenu ;;
