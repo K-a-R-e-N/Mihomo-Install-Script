@@ -745,9 +745,14 @@ function RunUpdateCore {
 }
 
 GEO_CACHE=/tmp/mihomo_geo_ru.txt
+GEO_BG_FILE=/tmp/mihomo_geo_bg.txt
 # Гео-данные за сессию: собираются один раз при первом рисовании меню,
-# дальше меню рисуется мгновенно — без сети и без значка ожидания
+# дальше меню рисуется мгновенно — без сети и без значка ожидания.
+# Если первая проверка не удалась — тихая фоновая повторная проверка,
+# результат подхватывается при следующей перерисовке меню
 GEO_SESSION=""
+GEO_BG_PID=""
+GEO_LAST_TRY=0
 
 # --- Внешний IP с кэшем на 10 минут, чтобы перерисовка меню не тормозила ---
 function get_geo_line {
@@ -764,8 +769,27 @@ function get_geo_line {
     ip=$(printf '%s' "$resp" | grep -o '"query":"[^"]*"' | cut -d'"' -f4)
     country=$(printf '%s' "$resp" | grep -o '"country":"[^"]*"' | cut -d'"' -f4)
     isp=$(printf '%s' "$resp" | grep -o '"isp":"[^"]*"' | cut -d'"' -f4)
+    # Резерв 1: api.myip.com (IP + страна)
+    if [ -z "$ip" ]; then
+        resp=$(curl -4 -s --connect-timeout 2 --max-time 5 "https://api.myip.com" 2>/dev/null)
+        ip=$(printf '%s' "$resp" | grep -o '"ip":"[^"]*"' | cut -d'"' -f4)
+        country=$(printf '%s' "$resp" | grep -o '"country":"[^"]*"' | cut -d'"' -f4)
+        isp=""
+    fi
+    # Резерв 2: ifconfig.me (только IP)
+    if [ -z "$ip" ]; then
+        ip=$(curl -4 -s --connect-timeout 2 --max-time 5 "https://ifconfig.me/ip" 2>/dev/null | tr -d '[:space:]')
+        printf '%s' "$ip" | grep -qE '^[0-9]+(\.[0-9]+){3}$' || ip=""
+        country=""; isp=""
+    fi
     if [ -n "$ip" ]; then
-        line=$(printf '%s\t%s, %s' "$ip" "$country" "$isp")
+        if [ -n "$isp" ]; then
+            line=$(printf '%s\t%s, %s' "$ip" "$country" "$isp")
+        elif [ -n "$country" ]; then
+            line=$(printf '%s\t%s' "$ip" "$country")
+        else
+            line=$(printf '%s\t%s' "$ip" "определён, без описания")
+        fi
         printf '%s' "$line" > "$GEO_CACHE" 2>/dev/null
     else
         line=$(printf '%s\t-' "Не определено")
@@ -794,12 +818,26 @@ function Menu {
     local last_err=$(cat "$LAST_ERR_FILE" 2>/dev/null || echo "Ошибок нет")
     local n_dom=$(domains_list | grep -c .)
     local geo geo_ip geo_info
+    # Подхватить результат фоновой проверки, если он уже пришёл
+    if [ -f "$GEO_BG_FILE" ]; then
+        local bgv=$(cat "$GEO_BG_FILE" 2>/dev/null)
+        if [ -n "$bgv" ] && [ "$(printf '%s' "$bgv" | cut -f1)" != "Не определено" ]; then
+            GEO_SESSION="$bgv"
+        fi
+        rm -f "$GEO_BG_FILE" 2>/dev/null
+    fi
     if [ -z "$GEO_SESSION" ]; then
         local spin_msg="  ${DM}Проверка соединения и сбор данных...${RS}"
         ( while :; do for s in '⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏'; do printf '\r%s %s' "$spin_msg" "$s"; sleep 0.12; done; done ) & SPIN_GEO_PID=$!
         GEO_SESSION=$(get_geo_line)
         kill "$SPIN_GEO_PID" 2>/dev/null; wait "$SPIN_GEO_PID" 2>/dev/null
         printf '\r\033[K'
+    elif [ "$(printf '%s' "$GEO_SESSION" | cut -f1)" = "Не определено" ] \
+         && { [ -z "$GEO_BG_PID" ] || ! kill -0 "$GEO_BG_PID" 2>/dev/null; } \
+         && [ $(( $(date +%s) - GEO_LAST_TRY )) -ge 60 ]; then
+        # Первый запрос не удался: тихая фоновая проверка, не чаще раза в минуту
+        GEO_LAST_TRY=$(date +%s)
+        ( sleep 1; get_geo_line > "$GEO_BG_FILE" 2>/dev/null ) & GEO_BG_PID=$!
     fi
     geo="$GEO_SESSION"
 
@@ -824,7 +862,7 @@ function Menu {
     echo -e " ${GY}${div}${RS}"
     echo ""
     if [ "$geo_info" = "-" ]; then
-        echo -e "  ${WT}Внешний IP: ${YL}Не определено${RS}"
+        echo -e "  ${WT}Внешний IP: ${YL}Не определено${RS} ${GY}(обновится автоматически)${RS}"
     else
         echo -e "  ${BW}Внешний IP: ${YL}${geo_ip}${RS} ${GY}(${geo_info})${RS}"
     fi
