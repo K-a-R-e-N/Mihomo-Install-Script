@@ -159,10 +159,16 @@ function get_act {
 }
 function pause { local _p; echo -n "Нажмите Enter для возврата..."; read _p; }
 
-# --- Анимация ожидания: печатает точки, пока идёт проверка профиля ---
+# --- Анимация ожидания: крутящийся спиннер на месте — строка не растёт и не выходит за рамки ---
 PROGRESS_PID=""
 function start_progress {
-    ( while :; do printf '\xc2\xb7'; sleep 0.4; done ) & PROGRESS_PID=$!
+    local msg="$1"
+    ( fr=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) i=0
+      while :; do
+          printf '\r%s %s%s%s' "$msg" "$CY" "${fr[i]}" "$RS"
+          i=$(( (i+1) % 10 ))
+          sleep 0.12
+      done ) & PROGRESS_PID=$!
 }
 function stop_progress {
     [ -n "$PROGRESS_PID" ] && kill "$PROGRESS_PID" 2>/dev/null
@@ -447,8 +453,7 @@ function SwitchProfile {
     local prev=$(active_slot)
     touch "$TEST_LOCK"
     ln -sfn "$f" "$LINK"
-    printf "  ${CY}Переключаюсь на Профиль №%s — жду подъём службы и проверяю связь ${RS}" "$t"
-    start_progress
+    start_progress "  ${CY}Переключаюсь на Профиль №$t — жду подъём службы и проверяю связь${RS}"
     restart_q
     sleep 8
     local alive=1
@@ -629,8 +634,7 @@ function CheckAllProfiles {
             continue
         fi
         filled=$((filled+1))
-        printf "  Профиль №%s ... ${CY}проверяю ${RS}" "$i"
-        start_progress
+        start_progress "  Профиль №$i ... ${CY}проверяю${RS}"
         if [ "$i" != "$prev" ]; then
             ln -sfn "$CONF/warp_${i}.yaml" "$LINK"
             restart_q
