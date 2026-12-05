@@ -156,7 +156,7 @@ function unmark_dead {
 # --- Жив ли домен напрямую (мимо туннеля) ---
 function domain_direct_alive {
     local code=$(curl -4 -s -o /dev/null -w "%{http_code}" --connect-timeout 4 --max-time 8 "https://$1" 2>/dev/null)
-    [ "$code" = "200" ] || [ "$code" = "301" ] || [ "$code" = "302" ] || [ "$code" = "403" ]
+    [ "$code" = "200" ] || [ "$code" = "301" ] || [ "$code" = "302" ] || [ "$code" = "403" ] || [ "$code" = "405" ]
 }
 
 # --- Опрос всех доменов через туннель: живые / мёртвые / сбойные ---
@@ -181,7 +181,7 @@ function poll_tunneled_sites {
         code=$(cut -f1 "/tmp/mihomo_vc_$i" 2>/dev/null)
         d=$(cut -f2 "/tmp/mihomo_vc_$i" 2>/dev/null)
         case "$code" in
-            200|301|302|403) LIVE_N=$((LIVE_N+1)); unmark_dead "$d" ;;
+            200|301|302|403|405) LIVE_N=$((LIVE_N+1)); unmark_dead "$d" ;;
             "")
                 if domain_direct_alive "$d"; then
                     DEAD_N=$((DEAD_N+1)); mark_dead "$d"
@@ -209,7 +209,7 @@ function profile_alive {
         cnt=$((cnt+1)); [ "$cnt" -gt 3 ] && break
         {
             code=$(curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 4 "https://$d" 2>/dev/null)
-            [ "$code" = "200" ] || [ "$code" = "301" ] || [ "$code" = "302" ] || [ "$code" = "403" ]
+            [ "$code" = "200" ] || [ "$code" = "301" ] || [ "$code" = "302" ] || [ "$code" = "403" ] || [ "$code" = "405" ]
         } &
         pids="$pids $!"
     done
@@ -254,7 +254,7 @@ function BackgroundWatchdog {
         local current_errors=0 last_failed_domain=""
         for d in $domains; do
             code=$(curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 3 "https://$d" 2>/dev/null)
-            if [ "$code" != "200" ] && [ "$code" != "301" ] && [ "$code" != "302" ] && [ "$code" != "403" ]; then
+            if [ "$code" != "200" ] && [ "$code" != "301" ] && [ "$code" != "302" ] && [ "$code" != "403" ] && [ "$code" != "405" ]; then
                 current_errors=$((current_errors + 1)); last_failed_domain="$d"
             else
                 unmark_dead "$d"
@@ -491,9 +491,12 @@ function FullCheckMenu {
         echo ""
         pause; return
     fi
+    local replay=1
+    while [ "$replay" = "1" ]; do
+    replay=0
     rm -f /tmp/mihomo_site_code_* 2>/dev/null
     echo -e "  Опрос сайтов через порт шлюза ${CY}$PROXY_PORT${RS} (VPN-интерфейс)"
-    echo -e "  ${DM}Для досрочной остановки —${RS} ${YL}Q${RS} ${DM}(или Esc), живые логи —${RS} ${YL}L${RS}"
+    echo -e "  ${DM}Остановить:${RS} ${YL}Q${RS} ${DM}(Esc). Логи ядра:${RS} ${YL}L${RS}"
     echo ""
     for d in "${doms[@]}"; do
         printf '  %-24s %s[ проверка... ]%s\n' "$d" "$GY" "$RS"
@@ -523,26 +526,24 @@ function FullCheckMenu {
                 break ;;
             l|L|д|Д)
                 for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done
-                printf '\r\033[K'
                 rm -f /tmp/mihomo_site_code_* 2>/dev/null
                 LogsScreen
-                FullCheckMenu
-                return ;;
+                replay=1; break ;;
         esac
         [ "$done_n" -eq "$total" ] && break
         frame=$(( (frame+1) % 10 ))
     done
-    printf '\r\033[K'
     if [ "$stopped" = "0" ]; then
         for p in "${pids[@]}"; do wait "$p" 2>/dev/null; done
     fi
+    [ "$replay" = "1" ] && continue
     local ok_n=0 fails=0 dead_n=0
     for i in "${!doms[@]}"; do
         code=$(cat "/tmp/mihomo_site_code_$i" 2>/dev/null)
         up=$(( total - i ))
         printf '\033[%dA' "$up"
         case "$code" in
-            200|301|302|403)
+            200|301|302|403|405)
                 printf '  %-24s %s[ ДОСТУПЕН ]%s\n' "${doms[$i]}" "$GR" "$RS"
                 ok_n=$((ok_n+1)); unmark_dead "${doms[$i]}" ;;
             "")
@@ -566,19 +567,23 @@ function FullCheckMenu {
     echo ""
     if [ "$stopped" = "1" ]; then
         echo -e "  ${YL}Остановлено досрочно: проверено $((ok_n+fails+dead_n)) из ${total} сайтов${RS}"
-    elif [ "$fails" -gt 0 ] && [ "$ok_n" -gt "$fails" ]; then
-        echo -e "  ${GR}Итог: туннель работает — доступно $ok_n из ${total}${RS}"
-        echo -e "  ${YL}Недоступны: $fails — детали в клавише L (живые логи ядра)${RS}"
-        [ "$dead_n" -gt 0 ] && echo -e "  ${DM}Мёртвых (не отвечают даже напрямую): ${dead_n} — в сбои не учтены${RS}"
     elif [ "$fails" -gt 0 ]; then
-        echo -e "  ${RD}Итог: СБОЕВ $fails из ${total}. Детали — клавиша L (живые логи ядра)${RS}"
-        [ "$dead_n" -gt 0 ] && echo -e "  ${DM}Мёртвых (не отвечают даже напрямую): ${dead_n} — в сбои не учтены${RS}"
+        local live_ok=$(( total - fails - dead_n ))
+        if [ "$live_ok" -ge "$fails" ]; then
+            echo -e "  ${GR}Итог: туннель работает — доступно ${live_ok} из $((total-dead_n))${RS}"
+            [ "$dead_n" -gt 0 ] && echo -e "  ${DM}Мёртвых (не отвечают даже напрямую): ${dead_n}${RS}"
+            echo -e "  ${DM}Недоступные — проблема этих сайтов, не туннеля${RS}"
+        else
+            echo -e "  ${RD}Итог: СБОЕВ $fails из ${total}. Детали — клавиша L (логи)${RS}"
+            [ "$dead_n" -gt 0 ] && echo -e "  ${DM}Мёртвых (не отвечают даже напрямую): ${dead_n} — в сбои не учтены${RS}"
+        fi
     elif [ "$dead_n" -gt 0 ]; then
         echo -e "  ${GR}Итог: все живые сайты ($((total-dead_n)) из ${total}) доступны${RS}"
         echo -e "  ${DM}Мёртвых в сбои не учтено: ${dead_n}${RS}"
     else
         echo -e "  ${GR}Итог: все ${total} сайтов доступны${RS}"
     fi
+    done
     echo ""
     pause
 }
@@ -1254,20 +1259,29 @@ function Menu {
             n_live=$((n_live+1))
         fi
     done < <(domains_list)
-    if [ "$err_count" -gt 0 ] && [ "$err_count" -ge "$n_live" ]; then
-        echo -e "  ${BW}VPN-туннель: ${RD}ПРОБЛЕМЫ${RS} ${GY}(сбоев: ${err_count}, последний: ${last_err})${RS}"
-        if [ -f "$AUTO_PAUSE" ]; then
-            echo -e "              ${YL}Автоподбор профиля на паузе — выберите профиль вручную (пункт 5)${RS}"
-        else
-            echo -e "              ${YL}Не открывается ни один сайт — устарели ключи WARP (пункт 5)${RS}"
-        fi
-    elif [ "$err_count" -gt 0 ]; then
-        echo -e "  ${BW}VPN-туннель: ${GR}РАБОТАЕТ${RS} ${GY}(недоступны: ${last_err} — похоже, проблема на стороне сайта, не туннеля)${RS}"
-        echo -e "              ${YL}Для повторной проверки нажмите клавишу T${RS}"
+    if [ "$err_count" -gt 0 ] && [ "$n_live" -gt 0 ] && [ "$err_count" -gt $(( n_live / 2 )) ]; then
+        echo -e "  ${BW}VPN-туннель: ${RD}ПРОБЛЕМЫ${RS} ${GY}(сбоев: ${err_count} из ${n_live})${RS}"
+    elif [ "$err_count" -gt 1 ]; then
+        echo -e "  ${BW}VPN-туннель: ${GR}РАБОТАЕТ${RS} ${GY}(недоступны: ${err_count} из ${n_live})${RS}"
+    elif [ "$err_count" -eq 1 ]; then
+        echo -e "  ${BW}VPN-туннель: ${GR}РАБОТАЕТ${RS} ${GY}(недоступен: ${last_err:0:30})${RS}"
     else
         echo -e "  ${BW}VPN-туннель: ${GR}РАБОТАЕТ${RS} ${GY}(сбоев: 0)${RS}"
     fi
-    [ "$dcnt" -gt 0 ] && echo -e "              ${DM}Мёртвые в списке: ${dead_str} — в сбои не учитываются${RS}"
+    if [ "$err_count" -gt 0 ]; then
+        if [ -f "$AUTO_PAUSE" ]; then
+            echo -e "              ${YL}Автоподбор профиля на паузе — выберите профиль вручную (пункт 5)${RS}"
+        elif [ "$n_live" -gt 0 ] && [ "$err_count" -eq "$n_live" ]; then
+            echo -e "              ${YL}Не открывается ни один сайт — устарели ключи WARP (пункт 5)${RS}"
+        else
+            echo -e "              ${YL}Для повторной проверки нажмите клавишу T${RS}"
+        fi
+    fi
+    if [ "$dcnt" -gt 0 ]; then
+        local dshow="$dead_str"
+        [ "$dcnt" -gt 2 ] && dshow="$(printf '%s' "$dead_str" | cut -d, -f1-2) +$((dcnt-2))"
+        echo -e "              ${DM}Мёртвые: ${dshow} (в сбои не входят)${RS}"
+    fi
     echo ""
 
     # Секции: плашка ■ на белом фоне + подчёркивание до 79-й колонки
