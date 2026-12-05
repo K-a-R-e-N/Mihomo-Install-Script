@@ -225,6 +225,15 @@ function get_act {
     printf '%s' "$_a"
 }
 function pause { local _p; echo -n "Нажмите Enter для возврата..."; read _p; }
+# --- Пауза с возможностью открыть живые логи ядра клавишей L ---
+function pause_logs {
+    local _p
+    echo -n "Нажмите Enter для возврата, L — живые логи ядра..."
+    read -r -s -n 1 _p
+    case "$_p" in
+        l|L|д|Д) LogsScreen ;;
+    esac
+}
 
 # --- Анимация ожидания: печатает точки, пока идёт проверка профиля ---
 PROGRESS_PID=""
@@ -574,7 +583,7 @@ function FullCheckMenu {
             [ "$dead_n" -gt 0 ] && echo -e "  ${DM}Мёртвых (не отвечают даже напрямую): ${dead_n}${RS}"
             echo -e "  ${DM}Недоступные — проблема этих сайтов, не туннеля${RS}"
         else
-            echo -e "  ${RD}Итог: СБОЕВ $fails из ${total}. Детали — клавиша L (логи)${RS}"
+            echo -e "  ${RD}Итог: СБОЕВ $fails из ${total}. Детали — клавиша L (логи, работает и на этом экране)${RS}"
             [ "$dead_n" -gt 0 ] && echo -e "  ${DM}Мёртвых (не отвечают даже напрямую): ${dead_n} — в сбои не учтены${RS}"
         fi
     elif [ "$dead_n" -gt 0 ]; then
@@ -585,7 +594,7 @@ function FullCheckMenu {
     fi
     done
     echo ""
-    pause
+    pause_logs
 }
 
 function VpnCheckMenu {
