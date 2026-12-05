@@ -324,6 +324,27 @@ function ViewSites {
     pause
 }
 
+function SitesMenu {
+    while true; do
+        clear
+        FrameTitle " САЙТЫ В ОБХОДЕ "
+        echo ""
+        local n_dom=$(domains_list | grep -c .)
+        echo -e "  ${GY}(${BW}1${GY})${RS} ${WT}Показать список сайтов${RS}"
+        local pad=$(( 57 - 7 - $(charlen "Проверить доступность сайтов") )); [ "$pad" -lt 1 ] && pad=1
+        echo -e "  ${GY}(${BW}2${GY})${RS} ${WT}Проверить доступность сайтов${RS}$(printf '%*s' "$pad" '')${WT}[ ${CY}Доменов: ${n_dom}${RS} ${WT}]${RS}"
+        echo ""
+        echo -e "  ${GY}(${BW}0${GY})${RS} ${DM}Назад (или Enter)${RS}"
+        local a=$(get_act)
+        case "$a" in
+            1) ViewSites ;;
+            2) FullCheckMenu ;;
+            ""|0) return ;;
+            *) echo -e "  ${RD}[ОШИБКА] Неверный ввод — повторите${RS}"; sleep 1 ;;
+        esac
+    done
+}
+
 function AddSiteMenu {
     local nd
     clear
@@ -447,6 +468,37 @@ function FullCheckMenu {
         echo -e "  ${RD}Итог: СБОЕВ $fails из $n. Детали — клавиша L (живые логи ядра)${RS}"
     else
         echo -e "  ${GR}Итог: все $n сайтов доступны${RS}"
+    fi
+    echo ""
+    pause
+}
+
+function VpnCheckMenu {
+    clear
+    FrameTitle " ПРОВЕРКА РАБОТОСПОСОБНОСТИ WARP VPN "
+    echo ""
+    local a=$(active_slot)
+    if [ -z "$(domains_list)" ]; then
+        echo -e "  ${YL}Список сайтов пуст — проверять нечего (пункты 2 и 3)${RS}"
+        echo ""
+        pause; return
+    fi
+    if ! svc_on; then
+        echo -e "  ${RD}Служба шлюза остановлена — туннель не работает${RS}"
+        echo -e "  ${YL}Запустите её в пункте 7 (Настройки) и повторите проверку${RS}"
+        echo ""
+        pause; return
+    fi
+    start_progress "Проверяю доступность сайтов через туннель — профиль №$a"
+    local alive=1
+    if ! profile_alive; then alive=0; fi
+    save_slot_status "$a" "$alive"
+    stop_progress
+    if [ "$alive" = "1" ]; then
+        echo -e "  ${GR}[Готово] VPN-туннель работает — сайты через обход доступны${RS}"
+    else
+        echo -e "  ${RD}[ВНИМАНИЕ] VPN-туннель не работает — сайты через обход недоступны${RS}"
+        echo -e "  ${YL}Подробно по каждому сайту: пункт 1 — проверка доступности${RS}"
     fi
     echo ""
     pause
@@ -1089,7 +1141,7 @@ function Menu {
     echo -e "  ${GY}(${BW}7${GY})${RS} ${WT}Настройки (туннель, автозапуск, SSH-информер)${RS}"
     echo ""
     echo -e " ${GY}${div}${RS}"
-    echo -e " ${GY}[${BW}E${GY}]${WT},${GY}[${BW}Enter${GY}]${WT}-${RD}Выход${RS}      ${GY}[${BW}T${GY}]${WT}-${GR}Тест сети${RS}   ${GY}[${BW}L${GY}]${WT}-Логи   ${GY}[${BW}U${GY}]${WT}-Обновление   ${GY}[${BW}H${GY}]${WT}-Справка${RS}"
+    echo -e " ${GY}[${BW}E${GY}]${WT},${GY}[${BW}Enter${GY}]${WT}-${RD}Выход${RS}   ${GY}[${BW}T${GY}]${WT}-${GR}Проверка WARP VPN${RS} ${GY}[${BW}L${GY}]${WT}-Логи ${GY}[${BW}U${GY}]${WT}-Обновление ${GY}[${BW}H${GY}]${WT}-Справка${RS}"
     echo -e " ${GY}${div}${RS}"
     echo ""
 }
@@ -1162,14 +1214,14 @@ while true; do
     Menu
     c=$(get_act)
     case "$c" in
-        1) ViewSites ;;
+        1) SitesMenu ;;
         2) AddSiteMenu ;;
         3) BulkEditMenu ;;
         4) RemoveSiteMenu ;;
         5) ProfilesMenu ;;
         6) ToggleMode ;;
         7) SettingsMenu ;;
-        t|T) FullCheckMenu ;;
+        t|T) VpnCheckMenu ;;
         h|H) HelpScreen ;;
         u|U) RunUpdateCore ;;
         l|L) LogsScreen ;;
