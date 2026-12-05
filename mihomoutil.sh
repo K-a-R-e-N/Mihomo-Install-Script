@@ -159,16 +159,10 @@ function get_act {
 }
 function pause { local _p; echo -n "Нажмите Enter для возврата..."; read _p; }
 
-# --- Анимация ожидания: крутящийся спиннер на месте — строка не растёт и не выходит за рамки ---
+# --- Анимация ожидания: печатает точки, пока идёт проверка профиля ---
 PROGRESS_PID=""
 function start_progress {
-    local msg="$1"
-    ( fr=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) i=0
-      while :; do
-          printf '\r%s %s%s%s' "$msg" "$CY" "${fr[i]}" "$RS"
-          i=$(( (i+1) % 10 ))
-          sleep 0.12
-      done ) & PROGRESS_PID=$!
+    ( while :; do printf '\xc2\xb7'; sleep 0.4; done ) & PROGRESS_PID=$!
 }
 function stop_progress {
     [ -n "$PROGRESS_PID" ] && kill "$PROGRESS_PID" 2>/dev/null
@@ -206,16 +200,24 @@ function BackgroundWatchdog {
                 date +%s > "$AUTO_LAST_TRY"
                 # сначала проверить: жив ли вообще интернет (мимо туннеля)
                 if ! check_internet; then sleep 5; continue; fi
-                local a=$(active_slot) cand ok=0 newslot=""
+                local a=$(active_slot) cand ok=0 newslot="" tried=0 pass
                 save_slot_status "$a" 0
-                for cand in 1 2 3 4 5; do
-                    [ "$cand" = "$a" ] && continue
-                    is_filled "$CONF/warp_${cand}.yaml" || continue
-                    ln -sfn "$CONF/warp_${cand}.yaml" "$LINK"
-                    restart_q
-                    sleep 8
-                    if profile_alive; then ok=1; save_slot_status "$cand" 1; newslot="$cand"; break; fi
-                    save_slot_status "$cand" 0
+                # проход 1: пропускать слоты с памятью "не работал";
+                # проход 2 (страховка) — только если в проходе 1 не было ни одного кандидата
+                for pass in 1 2; do
+                    for cand in 1 2 3 4 5; do
+                        [ "$cand" = "$a" ] && continue
+                        is_filled "$CONF/warp_${cand}.yaml" || continue
+                        if [ "$pass" = "1" ] && [ "$(get_slot_status "$cand")" = "0" ]; then continue; fi
+                        tried=$((tried + 1))
+                        ln -sfn "$CONF/warp_${cand}.yaml" "$LINK"
+                        restart_q
+                        sleep 8
+                        if profile_alive; then ok=1; save_slot_status "$cand" 1; newslot="$cand"; break; fi
+                        save_slot_status "$cand" 0
+                    done
+                    [ "$ok" = "1" ] && break
+                    [ "$pass" = "1" ] && [ "$tried" -gt 0 ] && break
                 done
                 if [ "$ok" = "1" ]; then
                     echo "0" > "$ERR_COUNT_FILE"
@@ -453,7 +455,8 @@ function SwitchProfile {
     local prev=$(active_slot)
     touch "$TEST_LOCK"
     ln -sfn "$f" "$LINK"
-    start_progress "  ${CY}Переключаюсь на Профиль №$t — жду подъём службы и проверяю связь${RS}"
+    printf "  ${CY}Переключаюсь на Профиль №%s — жду подъём службы и проверяю связь ${RS}" "$t"
+    start_progress
     restart_q
     sleep 8
     local alive=1
@@ -634,7 +637,8 @@ function CheckAllProfiles {
             continue
         fi
         filled=$((filled+1))
-        start_progress "  Профиль №$i ... ${CY}проверяю${RS}"
+        printf "  Профиль №%s ... ${CY}проверяю ${RS}" "$i"
+        start_progress
         if [ "$i" != "$prev" ]; then
             ln -sfn "$CONF/warp_${i}.yaml" "$LINK"
             restart_q
@@ -1052,6 +1056,15 @@ function Menu {
     local d5="Профили с конфигурациями WARP"
     pad=$(( 57 - 7 - $(charlen "$d5") )); [ "$pad" -lt 1 ] && pad=1
     echo -e "  ${GY}(${BW}5${GY})${RS} ${WT}${d5}${RS}$(printf '%*s' "$pad" '')${WT}[ ${CY}Выбран: №${prof}${RS} ${WT}]${RS}"
+    local dead_list="" di dw
+    for di in 1 2 3 4 5; do
+        is_filled "$CONF/warp_${di}.yaml" || continue
+        [ "$(get_slot_status "$di")" = "0" ] && dead_list="${dead_list:+$dead_list, }№$di"
+    done
+    if [ -n "$dead_list" ]; then
+        if echo "$dead_list" | grep -q ','; then dw="Не работают профили:"; else dw="Не работает профиль:"; fi
+        echo -e "       ${RD}${dw} ${dead_list} — проверьте вручную (пункт 5)${RS}"
+    fi
     local d6="Режим обхода"
     pad=$(( 57 - 7 - $(charlen "$d6") )); [ "$pad" -lt 1 ] && pad=1
     echo -e "  ${GY}(${BW}6${GY})${RS} ${WT}${d6}${RS}$(printf '%*s' "$pad" '')${WT}[ ${mode_col}${mode_txt}${RS} ${WT}]${RS}"
