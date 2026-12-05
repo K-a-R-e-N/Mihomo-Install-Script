@@ -745,6 +745,9 @@ function RunUpdateCore {
 }
 
 GEO_CACHE=/tmp/mihomo_geo_ru.txt
+# Гео-данные за сессию: собираются один раз при первом рисовании меню,
+# дальше меню рисуется мгновенно — без сети и без значка ожидания
+GEO_SESSION=""
 
 # --- Внешний IP с кэшем на 10 минут, чтобы перерисовка меню не тормозила ---
 function get_geo_line {
@@ -791,11 +794,14 @@ function Menu {
     local last_err=$(cat "$LAST_ERR_FILE" 2>/dev/null || echo "Ошибок нет")
     local n_dom=$(domains_list | grep -c .)
     local geo geo_ip geo_info
-    local spin_msg="  ${DM}Проверка соединения и сбор данных...${RS}"
-    ( while :; do for s in '⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏'; do printf '\r%s %s' "$spin_msg" "$s"; sleep 0.12; done; done ) & SPIN_GEO_PID=$!
-    geo=$(get_geo_line)
-    kill "$SPIN_GEO_PID" 2>/dev/null; wait "$SPIN_GEO_PID" 2>/dev/null
-    printf '\r\033[K'
+    if [ -z "$GEO_SESSION" ]; then
+        local spin_msg="  ${DM}Проверка соединения и сбор данных...${RS}"
+        ( while :; do for s in '⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏'; do printf '\r%s %s' "$spin_msg" "$s"; sleep 0.12; done; done ) & SPIN_GEO_PID=$!
+        GEO_SESSION=$(get_geo_line)
+        kill "$SPIN_GEO_PID" 2>/dev/null; wait "$SPIN_GEO_PID" 2>/dev/null
+        printf '\r\033[K'
+    fi
+    geo="$GEO_SESSION"
 
     geo_ip=$(printf '%s' "$geo" | cut -f1)
     geo_info=$(printf '%s' "$geo" | cut -f2)
