@@ -1329,18 +1329,28 @@ function Menu {
     echo -e "  ${GY}(${BW}6${GY})${RS} ${WT}${d6}${RS}$(printf '%*s' "$pad" '')${WT}[ ${mode_col}${mode_txt}${RS} ${WT}]${RS}"
     echo -e "  ${GY}(${BW}7${GY})${RS} ${WT}Настройки (туннель, автозапуск, SSH-информер)${RS}"
     echo ""
-    # Нижняя панель клавиш: промежутки и отступ «Выход» считаются от ширины разделителя (78)
-    local k1="[T]-Проверка обхода" k2="[L]-Логи" k3="[U]-Обновление" k4="[H]-Справка"
-    local kx="[E], [Enter]-Выход"
-    local free=$(( 78 - $(charlen "$k1") - $(charlen "$k2") - $(charlen "$k3") - $(charlen "$k4") ))
-    local g=$(( free / 3 )) grm=$(( free % 3 ))
-    local s1 s2 s3 kpad
-    s1=$(printf '%*s' $(( g + (grm > 0 ? 1 : 0) )) '')
-    s2=$(printf '%*s' $(( g + (grm > 1 ? 1 : 0) )) '')
-    s3=$(printf '%*s' "$g" '')
-    kpad=$(printf '%*s' $(( 78 - $(charlen "$kx") )) '')
-    echo -e " ${GY}[${BW}T${GY}]${WT}-${GR}Проверка обхода${RS}${s1}${GY}[${BW}L${GY}]${WT}-Логи${RS}${s2}${GY}[${BW}U${GY}]${WT}-Обновление${RS}${s3}${GY}[${BW}H${GY}]${WT}-Справка${RS}"
-    echo -e " ${kpad}${GY}[${BW}E${GY}]${WT},${GY}[${BW}Enter${GY}]${WT}-${RD}Выход${RS}"
+    echo -e " ${GY}${div}${RS}"
+    # Нижние клавиши: промежутки считаются из ширин строк, а не набиты руками
+    local k1="${GY}[${BW}T${GY}]${WT}-${GR}Проверка обхода${RS}"
+    local k2="${GY}[${BW}L${GY}]${WT}-Логи${RS}"
+    local k3="${GY}[${BW}U${GY}]${WT}-Обновление${RS}"
+    local k4="${GY}[${BW}H${GY}]${WT}-Справка${RS}"
+    local n1=$(charlen "[T]-Проверка обхода")
+    local n2=$(charlen "[L]-Логи")
+    local n3=$(charlen "[U]-Обновление")
+    local n4=$(charlen "[H]-Справка")
+    local tot=$(( n1 + n2 + n3 + n4 ))
+    local gap=$(( (78 - tot) / 3 )); [ "$gap" -lt 1 ] && gap=1
+    local rem=$(( 78 - tot - gap * 3 ))
+    local g1=$gap g3=$gap
+    [ "$rem" -ge 1 ] && g1=$(( g1 + 1 ))
+    [ "$rem" -ge 2 ] && g3=$(( g3 + 1 ))
+    echo -e " ${k1}$(printf '%*s' "$g1" '')${k2}$(printf '%*s' "$gap" '')${k3}$(printf '%*s' "$g3" '')${k4}"
+    local ex="${GY}[${BW}E${GY}]${WT},${GY}[${BW}Enter${GY}]${WT}-${RD}Выход${RS}"
+    local exlen=$(charlen "[E], [Enter]-Выход")
+    echo -e " $(printf '%*s' $(( 78 - exlen )) '')${ex}"
+    echo -e " ${GY}${div}${RS}"
+    echo ""
 }
 
 
