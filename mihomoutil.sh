@@ -119,12 +119,18 @@ TEST_LOCK=/tmp/mihomo_test_lock
 AUTO_PAUSE=/tmp/mihomo_autopause
 AUTO_LAST_TRY=/tmp/mihomo_autolast
 # --- Память о последней проверке профилей: 1=работает, 0=нет, нет записи=не проверялся ---
-SLOT_STATUS_FILE=/tmp/mihomo_slot_status
+SLOT_STATUS_FILE=$CONF/.slot_status
+SLOT_STATUS_TIME=$CONF/.slot_checked
+# --- Перенос памяти статусов из /tmp (старое расположение) ---
+if [ -f /tmp/mihomo_slot_status ] && [ ! -f "$SLOT_STATUS_FILE" ]; then
+    mv -f /tmp/mihomo_slot_status "$SLOT_STATUS_FILE" 2>/dev/null
+fi
 
 function save_slot_status {
     [ -f "$SLOT_STATUS_FILE" ] || : > "$SLOT_STATUS_FILE"
     sed -i "/^$1=/d" "$SLOT_STATUS_FILE" 2>/dev/null
     printf '%s=%s\n' "$1" "$2" >> "$SLOT_STATUS_FILE"
+    date '+%d.%m %H:%M' > "$SLOT_STATUS_TIME" 2>/dev/null
 }
 function clear_slot_status { sed -i "/^$1=/d" "$SLOT_STATUS_FILE" 2>/dev/null; }
 function get_slot_status { sed -n "s/^$1=//p" "$SLOT_STATUS_FILE" 2>/dev/null | head -n1; }
@@ -139,17 +145,21 @@ function check_internet {
 
 # --- Жив ли АКТИВНЫЙ профиль: тест до 3 доменов списка через туннель ---
 function profile_alive {
-    local n=0 cnt=0 d code domains
+    local cnt=0 d code pids="" n=0 domains
     domains=$(domains_list)
     [ -z "$domains" ] && return 1
     for d in $domains; do
         cnt=$((cnt+1)); [ "$cnt" -gt 3 ] && break
-        code=$(curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 4 "https://$d" 2>/dev/null)
-        if [ "$code" = "200" ] || [ "$code" = "301" ] || [ "$code" = "302" ] || [ "$code" = "403" ]; then
-            n=$((n+1))
-        fi
+        {
+            code=$(curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 4 "https://$d" 2>/dev/null)
+            [ "$code" = "200" ] || [ "$code" = "301" ] || [ "$code" = "302" ] || [ "$code" = "403" ]
+        } &
+        pids="$pids $!"
     done
-    [ "$n" -gt 0 ]
+    for p in $pids; do
+        if wait "$p" 2>/dev/null; then n=1; fi
+    done
+    [ "$n" = "1" ]
 }
 function get_act {
     local _a
@@ -162,7 +172,8 @@ function pause { local _p; echo -n "Нажмите Enter для возврата
 # --- Анимация ожидания: печатает точки, пока идёт проверка профиля ---
 PROGRESS_PID=""
 function start_progress {
-    ( while :; do printf '\xc2\xb7'; sleep 0.4; done ) & PROGRESS_PID=$!
+    local msg="$1"
+    ( while :; do for s in ⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏; do printf '\r\033[K%s %s' "$msg" "$s"; sleep 0.12; done; done ) & PROGRESS_PID=$!
 }
 function stop_progress {
     [ -n "$PROGRESS_PID" ] && kill "$PROGRESS_PID" 2>/dev/null
@@ -455,8 +466,7 @@ function SwitchProfile {
     local prev=$(active_slot)
     touch "$TEST_LOCK"
     ln -sfn "$f" "$LINK"
-    printf "  ${CY}Переключаюсь на Профиль №%s — жду подъём службы и проверяю связь ${RS}" "$t"
-    start_progress
+    start_progress "Переключаюсь на Профиль №$t — жду подъём службы и проверяю связь"
     restart_q
     sleep 8
     local alive=1
@@ -614,6 +624,7 @@ function ClearAll {
     if [ "$yn" != "y" ]; then echo -e "  ${DM}Отменено${RS}"; sleep 1; return; fi
     for i in 1 2 3 4 5; do rm -f "$CONF/warp_${i}.yaml"; done
     rm -f "$SLOT_STATUS_FILE"
+    rm -f "$SLOT_STATUS_TIME"
     empty_slot_content 1 > "$SLOT1"
     ln -sfn "$SLOT1" "$LINK"
     restart_q
@@ -637,8 +648,7 @@ function CheckAllProfiles {
             continue
         fi
         filled=$((filled+1))
-        printf "  Профиль №%s ... ${CY}проверяю ${RS}" "$i"
-        start_progress
+        start_progress "Профиль №$i — проверяю"
         if [ "$i" != "$prev" ]; then
             ln -sfn "$CONF/warp_${i}.yaml" "$LINK"
             restart_q
@@ -669,7 +679,12 @@ function ProfilesMenu {
         local a=$(active_slot) i pt sp pad st col
         echo ""
         echo -e "  ${BW}Сейчас активен:${RS} ${GR}Профиль №$a${RS}"
-        echo -e "  ${DM}Последняя проверка:${RS}  ${GR}●${RS} работал   ${RD}●${RS} не работал   ${GY}○${RS} ещё не проверялся"
+        local ltime=$(cat "$SLOT_STATUS_TIME" 2>/dev/null)
+        if [ -n "$ltime" ]; then
+            echo -e "  ${DM}Последняя проверка ($ltime):${RS}  ${GR}●${RS} работал   ${RD}●${RS} не работал   ${GY}○${RS} ещё не проверялся"
+        else
+            echo -e "  ${DM}Последняя проверка (пока не было):${RS}  ${GR}●${RS} работал   ${RD}●${RS} не работал   ${GY}○${RS} ещё не проверялся"
+        fi
         echo ""
         local sst dot
         for i in 1 2 3 4 5; do
