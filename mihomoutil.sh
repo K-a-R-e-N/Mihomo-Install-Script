@@ -444,26 +444,58 @@ function RemoveSiteMenu {
 
 function FullCheckMenu {
     clear
-    FrameTitle " ТЕСТ ДОСТУПНОСТИ САЙТОВ "
+    FrameTitle " ПРОВЕРКА ДОСТУПНОСТИ САЙТОВ "
     echo ""
-    echo -e "  Опрос сайтов через порт шлюза $PROXY_PORT (VPN-интерфейс):"
+    local doms=() d code pid key stopped=0
+    local n=0 ok_n=0 fails=0 total=0 si=0
+    while IFS= read -r d; do [ -n "$d" ] && doms+=("$d"); done < <(domains_list)
+    total=${#doms[@]}
+    if [ "$total" -eq 0 ]; then
+        echo -e "  ${YL}Список пуст — добавьте домены в пунктах 2 и 3 главного меню${RS}"
+        echo ""
+        pause; return
+    fi
+    echo -e "  Опрос сайтов через порт шлюза ${CY}$PROXY_PORT${RS} (VPN-интерфейс)"
+    echo -e "  ${DM}Для досрочной остановки нажмите${RS} ${YL}Q${RS} ${DM}(или Esc)${RS}"
     echo ""
-    local n=0 fails=0 d code
-    while read -r d; do
-        [ -z "$d" ] && continue
-        code=$(curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 6 "https://$d")
+    local sp=( '⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏' )
+    for d in "${doms[@]}"; do
         n=$((n+1))
-        if [ "$code" = "200" ] || [ "$code" = "301" ] || [ "$code" = "302" ] || [ "$code" = "403" ]; then
-            echo -e "   ${GR}[ДОСТУПЕН]${RS}  $d"
-        else
-            echo -e "   ${RD}[НЕДОСТУПЕН]${RS}  $d  (HTTP: $code)"
-            fails=$((fails+1))
+        si=0; stopped=0
+        printf '  %-28s проверяю %s ' "$d" "${sp[$si]}"
+        curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 6 "https://$d" > /tmp/mihomo_site_code 2>/dev/null &
+        pid=$!
+        while kill -0 "$pid" 2>/dev/null; do
+            key=""
+            read -r -s -n 1 -t 0.15 key
+            case "$key" in
+                q|Q|й|Й|$'\e') stopped=1 ;;
+            esac
+            if [ "$stopped" = "1" ]; then
+                kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+                break
+            fi
+            si=$(( (si + 1) % 10 ))
+            printf '\r  %-28s проверяю %s ' "$d" "${sp[$si]}"
+        done
+        if [ "$stopped" = "1" ]; then
+            printf '\r  %-28s %s[ ОСТАНОВЛЕНО ]%s\n' "$d" "$YL" "$RS"
+            n=$((n-1))
+            break
         fi
-        sleep 1
-    done < <(domains_list)
+        code=$(cat /tmp/mihomo_site_code 2>/dev/null)
+        case "$code" in
+            200|301|302|403)
+                printf '\r  %-28s %s[ ДОСТУПЕН ]%s\n' "$d" "$GR" "$RS"
+                ok_n=$((ok_n+1)) ;;
+            *)
+                printf '\r  %-28s %s[ НЕДОСТУПЕН ]%s  %s(HTTP: %s)%s\n' "$d" "$RD" "$RS" "$DM" "$code" "$RS"
+                fails=$((fails+1)) ;;
+        esac
+    done
     echo ""
-    if [ "$n" -eq 0 ]; then
-        echo -e "  ${YL}Список пуст — добавьте домены в пункте 2 или 3${RS}"
+    if [ "$stopped" = "1" ]; then
+        echo -e "  ${YL}Остановлено досрочно: проверено ${n} из ${total} сайтов${RS}"
     elif [ "$fails" -gt 0 ]; then
         echo -e "  ${RD}Итог: СБОЕВ $fails из $n. Детали — клавиша L (живые логи ядра)${RS}"
     else
