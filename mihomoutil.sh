@@ -143,23 +143,93 @@ function check_internet {
     curl -4 -s -o /dev/null --connect-timeout 4 "https://www.gstatic.com/generate_204" 2>/dev/null
 }
 
+# --- Мёртвые домены: не отвечают даже напрямую (мимо туннеля) ---
+# Такие адреса в сбои туннеля не идут: их нельзя "починить" сменой профиля
+DEAD_FILE=$CONF/.dead_domains
+function is_dead_domain { grep -qxF "$1" "$DEAD_FILE" 2>/dev/null; }
+function mark_dead {
+    grep -qxF "$1" "$DEAD_FILE" 2>/dev/null || printf '%s\n' "$1" >> "$DEAD_FILE" 2>/dev/null
+}
+function unmark_dead {
+    [ -f "$DEAD_FILE" ] || return 0
+    grep -vxF "$1" "$DEAD_FILE" > "$DEAD_FILE.tmp" 2>/dev/null
+    mv -f "$DEAD_FILE.tmp" "$DEAD_FILE"
+}
+function domain_dead_direct {
+    local code
+    code=$(curl -4 -s -o /dev/null -w "%{http_code}" --connect-timeout 4 --max-time 8 "https://$1" 2>/dev/null)
+    [ -z "$code" ] || [ "$code" = "000" ]
+}
+
+# --- Полная классификация списка через туннель ---
+# Результат в переменных R_OK / R_FAIL / R_DEAD; заодно обновляет список мёртвых
+function list_probe {
+    R_OK=0; R_FAIL=0; R_DEAD=0
+    local doms=() d i code pids=()
+    while IFS= read -r d; do [ -n "$d" ] && doms+=("$d"); done < <(domains_list)
+    [ "${#doms[@]}" -eq 0 ] && return 0
+    rm -f /tmp/mihomo_probe_* 2>/dev/null
+    for i in "${!doms[@]}"; do
+        d="${doms[$i]}"
+        {
+            code=$(curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 4 --max-time 10 "https://$d" 2>/dev/null)
+            case "$code" in
+                200|301|302|403) printf 'ok' ;;
+                *) if domain_dead_direct "$d"; then printf 'dead'; else printf 'fail'; fi ;;
+            esac
+        } > "/tmp/mihomo_probe_$i" 2>/dev/null &
+        pids+=("$!")
+    done
+    for p in "${pids[@]}"; do wait "$p" 2>/dev/null; done
+    for i in "${!doms[@]}"; do
+        d="${doms[$i]}"
+        code=$(cat "/tmp/mihomo_probe_$i" 2>/dev/null)
+        case "$code" in
+            ok)   R_OK=$((R_OK+1));     unmark_dead "$d" ;;
+            dead) R_DEAD=$((R_DEAD+1)); mark_dead "$d" ;;
+            *)    R_FAIL=$((R_FAIL+1)) ;;
+        esac
+    done
+    rm -f /tmp/mihomo_probe_* 2>/dev/null
+    return 0
+}
+
 # --- Жив ли АКТИВНЫЙ профиль: тест до 3 доменов списка через туннель ---
+# Мёртвые домены (не отвечают даже напрямую) вердикт не портят:
+# сбой туннеля фиксируется только там, где сайт отвечает напрямую
 function profile_alive {
-    local cnt=0 d code pids="" n=0 domains
+    local cnt=0 d code pids=() i=0 n_ok=0 n_fail=0 v
+    local domains doms=()
     domains=$(domains_list)
     [ -z "$domains" ] && return 1
+    rm -f /tmp/mihomo_alive_* 2>/dev/null
     for d in $domains; do
         cnt=$((cnt+1)); [ "$cnt" -gt 3 ] && break
+        doms+=("$d")
         {
             code=$(curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 4 "https://$d" 2>/dev/null)
-            [ "$code" = "200" ] || [ "$code" = "301" ] || [ "$code" = "302" ] || [ "$code" = "403" ]
-        } &
-        pids="$pids $!"
+            case "$code" in
+                200|301|302|403) printf 'ok' ;;
+                *) if domain_dead_direct "$d"; then printf 'dead'; else printf 'fail'; fi ;;
+            esac
+        } > "/tmp/mihomo_alive_$i" 2>/dev/null &
+        pids+=("$!")
+        i=$((i+1))
     done
-    for p in $pids; do
-        if wait "$p" 2>/dev/null; then n=1; fi
+    for p in "${pids[@]}"; do wait "$p" 2>/dev/null; done
+    i=0
+    for v in /tmp/mihomo_alive_*; do
+        [ -f "$v" ] || continue
+        case "$(cat "$v" 2>/dev/null)" in
+            ok)   n_ok=$((n_ok+1));   unmark_dead "${doms[$i]}" ;;
+            dead) mark_dead "${doms[$i]}" ;;
+        esac
+        i=$((i+1))
     done
-    [ "$n" = "1" ]
+    rm -f /tmp/mihomo_alive_* 2>/dev/null
+    # сбой только если ни один сайт не открылся и есть живой напрямую
+    [ "$n_ok" -gt 0 ] && return 0
+    [ "$n_fail" -eq 0 ]
 }
 function get_act {
     local _a
@@ -193,10 +263,18 @@ function BackgroundWatchdog {
         fi
         local domains=$(domains_list)
         if [ -z "$domains" ]; then echo "0" > "$ERR_COUNT_FILE"; sleep 5; continue; fi
-        local current_errors=0 last_failed_domain="" d code
+        local current_errors=0 last_failed_domain="" d code n_real=0
         for d in $domains; do
             code=$(curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 3 "https://$d" 2>/dev/null)
-            if [ "$code" != "200" ] && [ "$code" != "301" ] && [ "$code" != "302" ] && [ "$code" != "403" ]; then
+            if [ "$code" = "200" ] || [ "$code" = "301" ] || [ "$code" = "302" ] || [ "$code" = "403" ]; then
+                is_dead_domain "$d" && unmark_dead "$d"
+                n_real=$((n_real+1))
+            elif is_dead_domain "$d"; then
+                :  # мёртвый домен — в сбои не считаем
+            elif domain_dead_direct "$d"; then
+                mark_dead "$d"
+            else
+                n_real=$((n_real+1))
                 current_errors=$((current_errors + 1)); last_failed_domain="$d"
             fi
             sleep 2
@@ -204,9 +282,8 @@ function BackgroundWatchdog {
         echo "$current_errors" > "$ERR_COUNT_FILE"
         if [ "$current_errors" -gt 0 ]; then
             echo "$last_failed_domain" > "$LAST_ERR_FILE"
-            local n_all=$(printf '%s\n' "$domains" | grep -c .)
-            # автоподбор: только при ПОЛНОМ отказе, не на паузе, не чаще раза в час
-            if [ "$current_errors" -eq "$n_all" ] && [ ! -f "$AUTO_PAUSE" ] \
+            # автоподбор: только при ПОЛНОМ отказе живых сайтов, не на паузе, не чаще раза в час
+            if [ "$n_real" -gt 0 ] && [ "$current_errors" -eq "$n_real" ] && [ ! -f "$AUTO_PAUSE" ] \
                && { [ ! -f "$AUTO_LAST_TRY" ] || [ $(( $(date +%s) - $(cat "$AUTO_LAST_TRY" 2>/dev/null || echo 0) )) -ge 3600 ]; }; then
                 date +%s > "$AUTO_LAST_TRY"
                 # сначала проверить: жив ли вообще интернет (мимо туннеля)
@@ -327,6 +404,13 @@ function AddSiteMenu {
     if domains_list | grep -qx "$nd"; then
         echo -e "  ${YL}[ВНИМАНИЕ] Домен $nd уже в списке${RS}"
         sleep 2; return
+    fi
+    if domain_dead_direct "$nd"; then
+        echo -e "  ${YL}[ВНИМАНИЕ] $nd не отвечает даже напрямую — похоже, сайт не существует${RS}"
+        local yn
+        read -rp "  Всё равно добавить? (y/n): " yn
+        yn=$(RU2EN "$yn")
+        if [ "$yn" != "y" ]; then echo -e "  ${DM}Отменено${RS}"; sleep 1; return; fi
     fi
     if ! grep -q '^payload:' "$RULES" 2>/dev/null; then printf 'payload:\n' > "$RULES"; fi
     sed -i "/^payload:/a\\  - 'DOMAIN-SUFFIX,$nd'" "$RULES"
@@ -458,7 +542,7 @@ function FullCheckMenu {
     if [ "$stopped" = "0" ]; then
         for p in "${pids[@]}"; do wait "$p" 2>/dev/null; done
     fi
-    local ok_n=0 fails=0
+    local ok_n=0 fails=0 dead_n=0
     for i in "${!doms[@]}"; do
         code=$(cat "/tmp/mihomo_site_code_$i" 2>/dev/null)
         up=$(( total - i ))
@@ -466,17 +550,26 @@ function FullCheckMenu {
         case "$code" in
             200|301|302|403)
                 printf '  %-24s %s[ ДОСТУПЕН ]%s\n' "${doms[$i]}" "$GR" "$RS"
-                ok_n=$((ok_n+1)) ;;
+                ok_n=$((ok_n+1))
+                unmark_dead "${doms[$i]}" ;;
             "")
                 if [ "$stopped" = "1" ]; then
                     printf '  %-24s %s[ ОСТАНОВЛЕНО ]%s\n' "${doms[$i]}" "$YL" "$RS"
+                elif domain_dead_direct "${doms[$i]}"; then
+                    printf '  %-24s %s[ МЁРТВ ]%s %s(не отвечает даже напрямую)%s\n' "${doms[$i]}" "$DM" "$RS" "$DM" "$RS"
+                    dead_n=$((dead_n+1)); mark_dead "${doms[$i]}"
                 else
-                    printf '  %-24s %s[ НЕДОСТУПЕН ]%s %s(нет ответа)%s\n' "${doms[$i]}" "$RD" "$RS" "$DM" "$RS"
+                    printf '  %-24s %s[ НЕДОСТУПЕН ]%s %s(нет ответа через туннель)%s\n' "${doms[$i]}" "$RD" "$RS" "$DM" "$RS"
                     fails=$((fails+1))
                 fi ;;
             *)
-                printf '  %-24s %s[ НЕДОСТУПЕН ]%s %s(HTTP: %s)%s\n' "${doms[$i]}" "$RD" "$RS" "$DM" "$code" "$RS"
-                fails=$((fails+1)) ;;
+                if domain_dead_direct "${doms[$i]}"; then
+                    printf '  %-24s %s[ МЁРТВ ]%s %s(не отвечает даже напрямую)%s\n' "${doms[$i]}" "$DM" "$RS" "$DM" "$RS"
+                    dead_n=$((dead_n+1)); mark_dead "${doms[$i]}"
+                else
+                    printf '  %-24s %s[ НЕДОСТУПЕН ]%s %s(HTTP: %s, через туннель)%s\n' "${doms[$i]}" "$RD" "$RS" "$DM" "$code" "$RS"
+                    fails=$((fails+1))
+                fi ;;
         esac
         down=$(( total - i - 1 ))
         [ "$down" -gt 0 ] && printf '\033[%dB' "$down"
@@ -484,9 +577,12 @@ function FullCheckMenu {
     rm -f /tmp/mihomo_site_code_* 2>/dev/null
     echo ""
     if [ "$stopped" = "1" ]; then
-        echo -e "  ${YL}Остановлено досрочно: проверено $((ok_n+fails)) из ${total} сайтов${RS}"
+        echo -e "  ${YL}Остановлено досрочно: проверено $((ok_n+fails+dead_n)) из ${total} сайтов${RS}"
     elif [ "$fails" -gt 0 ]; then
-        echo -e "  ${RD}Итог: СБОЕВ $fails из ${total}. Детали — клавиша L (живые логи ядра)${RS}"
+        echo -e "  ${RD}Итог: СБОЕВ $fails из ${total}. Детали — клавиша L (в главном меню)${RS}"
+        [ "$dead_n" -gt 0 ] && echo -e "  ${DM}Мёртвых (не отвечают даже напрямую): $dead_n — в сбои не учтены${RS}"
+    elif [ "$dead_n" -gt 0 ]; then
+        echo -e "  ${GR}Итог: все работающие сайты доступны${RS} ${DM}(мёртвых игнорировано: $dead_n)${RS}"
     else
         echo -e "  ${GR}Итог: все ${total} сайтов доступны${RS}"
     fi
@@ -505,32 +601,62 @@ function VpnCheckMenu {
         echo ""
         pause; return
     fi
-    start_progress "Проверяю туннель через Cloudflare — профиль №$a"
-    local trace warp extip
-    trace=$(curl -4 -s --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 6 --max-time 12 "https://www.cloudflare.com/cdn-cgi/trace" 2>/dev/null)
-    warp=$(printf '%s' "$trace" | sed -n 's/^warp=//p' | head -n1)
-    extip=$(printf '%s' "$trace" | sed -n 's/^ip=//p' | head -n1)
-    stop_progress
-    echo ""
-    if [ -z "$trace" ]; then
-        echo -e "  ${RD}[ВНИМАНИЕ] Туннель не отвечает — обход не работает${RS}"
-    elif [ "$warp" = "on" ] || [ "$warp" = "plus" ]; then
-        echo -e "  ${GR}[Готово] Обход работает — туннель активен (WARP)${RS}"
-        [ -n "$extip" ] && echo -e "  Внешний адрес туннеля: ${CY}$extip${RS}"
-    else
-        echo -e "  ${RD}[ВНИМАНИЕ] Обход не работает — трафик идёт мимо туннеля (warp=${warp:-?})${RS}"
-    fi
+    # Трейс Cloudflare — только справочная строка: домен cloudflare нередко
+    # уходит мимо туннеля по правилам маршрутизации, поэтому вердикт строится
+    # по реальному опросу сайтов из списка, а не по warp= в трейсе
+    local trace_file="/tmp/mihomo_trace.$$"
+    ( curl -4 -s --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 6 --max-time 10 "https://www.cloudflare.com/cdn-cgi/trace" > "$trace_file" 2>/dev/null ) &
+    local trace_pid=$!
+    local warp="" extip="" gcode
+    local R_OK=0 R_FAIL=0 R_DEAD=0 alive=1
     if [ -n "$(domains_list)" ]; then
-        start_progress "Дополнительно опрашиваю сайты из списка"
-        local alive=1
-        if ! profile_alive; then alive=0; fi
-        save_slot_status "$a" "$alive"
+        start_progress "Проверяю обход — опрос сайтов из списка через туннель (профиль №$a)"
+        list_probe
         stop_progress
-        if [ "$alive" = "1" ]; then
-            echo -e "  ${GR}Сайты из списка через туннель открываются${RS}"
+        if [ "$R_FAIL" -gt 0 ] && [ "$R_OK" -eq 0 ]; then alive=0; fi
+        # статус профиля обновляем только когда есть что судить (не сплошные мёртвые)
+        if [ "$R_OK" -gt 0 ] || [ "$R_FAIL" -gt 0 ]; then save_slot_status "$a" "$alive"; fi
+        echo ""
+        if [ "$R_OK" -gt 0 ]; then
+            echo -e "  ${GR}[Готово] Обход работает — сайты из списка через туннель открываются${RS}"
+            echo -e "  ${DM}Доступно через туннель: ${R_OK} из $((R_OK+R_FAIL+R_DEAD))${RS}"
+            [ "$R_FAIL" -gt 0 ] && echo -e "  ${YL}[ВНИМАНИЕ] Но $R_FAIL сайтов не открываются — детали в пункте (1)${RS}"
+            [ "$R_DEAD" -gt 0 ] && echo -e "  ${DM}Мёртвых (не отвечают даже напрямую): $R_DEAD — в сбои не учтены${RS}"
+        elif [ "$R_FAIL" -gt 0 ]; then
+            echo -e "  ${RD}[ВНИМАНИЕ] Обход не работает — ни один сайт из списка не открывается через туннель${RS}"
+            echo -e "  ${YL}Ключи WARP, вероятно, устарели — смените профиль в пункте (5)${RS}"
         else
-            echo -e "  ${RD}Сайты из списка через туннель не открываются — детали в пункте (1)${RS}"
+            # весь список мёртв — судить по сайтам не по чему, проверяем туннель напрямую
+            gcode=$(curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 5 --max-time 10 "https://www.gstatic.com/generate_204" 2>/dev/null)
+            if [ "$gcode" = "204" ]; then
+                echo -e "  ${GR}[Готово] Туннель активен${RS}"
+                echo -e "  ${YL}В списке только мёртвые домены — добавьте живые сайты в пунктах (2) и (3)${RS}"
+            else
+                echo -e "  ${RD}[ВНИМАНИЕ] Туннель не отвечает — обход не работает${RS}"
+            fi
         fi
+    else
+        start_progress "Список пуст — проверяю туннель пробным запросом"
+        gcode=$(curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 5 --max-time 10 "https://www.gstatic.com/generate_204" 2>/dev/null)
+        stop_progress
+        echo ""
+        if [ "$gcode" = "204" ]; then
+            echo -e "  ${GR}[Готово] Туннель активен — трафик идёт через VPN${RS}"
+        elif [ -z "$gcode" ]; then
+            echo -e "  ${RD}[ВНИМАНИЕ] Туннель не отвечает — обход не работает${RS}"
+        else
+            echo -e "  ${RD}[ВНИМАНИЕ] Туннель не пропускает трафик (HTTP: $gcode) — обход не работает${RS}"
+        fi
+    fi
+    wait "$trace_pid" 2>/dev/null
+    warp=$(sed -n 's/^warp=//p' "$trace_file" 2>/dev/null | head -n1)
+    extip=$(sed -n 's/^ip=//p' "$trace_file" 2>/dev/null | head -n1)
+    rm -f "$trace_file"
+    if [ "$warp" = "on" ] || [ "$warp" = "plus" ]; then
+        echo -e "  ${DM}Справка: WARP-туннель активен (warp=$warp)${RS}"
+        [ -n "$extip" ] && echo -e "  ${DM}Внешний адрес туннеля: $extip${RS}"
+    elif [ -n "$warp" ]; then
+        echo -e "  ${DM}Справка: trace показал warp=$warp — запрос к Cloudflare ушёл мимо туннеля, на работу не влияет${RS}"
     fi
     echo ""
     pause
@@ -1075,6 +1201,9 @@ function Menu {
     local err_count=$(cat "$ERR_COUNT_FILE" 2>/dev/null || echo "0")
     local last_err=$(cat "$LAST_ERR_FILE" 2>/dev/null || echo "Ошибок нет")
     local n_dom=$(domains_list | grep -c .)
+    local n_dead_f=0
+    [ -s "$DEAD_FILE" ] && n_dead_f=$(grep -c . "$DEAD_FILE" 2>/dev/null)
+    local n_real=$(( n_dom - n_dead_f )); [ "$n_real" -lt 0 ] && n_real=0
     local geo geo_ip geo_info
     # Подхватить результат фоновой проверки, если он уже пришёл
     if [ -f "$GEO_BG_FILE" ]; then
@@ -1130,13 +1259,16 @@ function Menu {
         echo -e "  ${BW}VPN-туннель: ${RD}ПРОБЛЕМЫ${RS} ${GY}(сбоев: ${err_count}, последний: ${last_err})${RS}"
         if [ -f "$AUTO_PAUSE" ]; then
             echo -e "              ${YL}Автоподбор профиля на паузе — выберите профиль вручную (пункт 5)${RS}"
-        elif [ "$n_dom" -gt 0 ] && [ "$err_count" -eq "$n_dom" ]; then
+        elif [ "$n_real" -gt 0 ] && [ "$err_count" -eq "$n_real" ]; then
             echo -e "              ${YL}Не открывается ни один сайт — устарели ключи WARP (пункт 5)${RS}"
         else
             echo -e "              ${YL}Для повторной проверки нажмите клавишу T${RS}"
         fi
     else
         echo -e "  ${BW}VPN-туннель: ${GR}РАБОТАЕТ${RS} ${GY}(сбоев: 0)${RS}"
+    fi
+    if [ -s "$DEAD_FILE" ]; then
+        echo -e "       ${DM}Мёртвые в списке: $(paste -sd, "$DEAD_FILE" 2>/dev/null) — в сбои не учитываются${RS}"
     fi
     echo ""
 
