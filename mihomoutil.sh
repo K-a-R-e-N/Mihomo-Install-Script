@@ -57,7 +57,7 @@ if [ ! -s "$SLOT1" ]; then
 fi
 if [ -L "$LINK" ] && [ ! -e "$LINK" ]; then
     for _i in 1 2 3 4 5; do
-		if [ -s "$CONF/warp_${_i}.yaml" ] && ! grep -q "EMPTY-SLOT" "$CONF/warp_${_i}.yaml" 2>/dev/null; then
+        if [ -s "$CONF/warp_${_i}.yaml" ] && ! grep -q "EMPTY-SLOT" "$CONF/warp_${_i}.yaml" 2>/dev/null; then
             ln -sfn "$CONF/warp_${_i}.yaml" "$LINK"; break
         fi
     done
@@ -91,19 +91,6 @@ function FrameTitle {
     echo -e "${CY}║${RS}${BG}${blank}${RS}${CY}║${RS}"
     echo -e "${CY}║${RS}${BG}${sp1}${t}${sp2}${RS}${CY}║${RS}"
     echo -e "${CY}║${RS}${BG}${blank}${RS}${CY}║${RS}"
-    echo -e "${CY}╚${fill}╝${RS}"
-}
-
-function SubTitle {
-    local t="$1" w=64 len total l r fill_l fill_r fill
-    len=$(charlen "$t")
-    total=$(( w - 8 - len )); [ "$total" -lt 2 ] && total=2
-    l=$(( total / 2 )); r=$(( total - l ))
-    fill_l=""; [ "$l" -gt 0 ] && fill_l=$(printf '%.0s═' $(seq 1 $l))
-    fill_r=""; [ "$r" -gt 0 ] && fill_r=$(printf '%.0s═' $(seq 1 $r))
-    fill=""
-    if [ $((w-2)) -gt 0 ]; then fill=$(printf '%.0s═' $(seq 1 $((w-2)))); fi
-    echo -e "${CY}╔══${fill_l}  ${t}  ${fill_r}╗${RS}"
     echo -e "${CY}╚${fill}╝${RS}"
 }
 
@@ -851,7 +838,6 @@ function RunUpdateCore {
         rm -f "$tmp1"
     fi
     echo ""
-    echo ""
     pause
 }
 
@@ -899,7 +885,7 @@ function get_geo_line {
         elif [ -n "$country" ]; then
             line=$(printf '%s\t%s' "$ip" "$country")
         else
-            line=$(printf '%s\t%s' "$ip" "определён, без описания")
+            line=$(printf '%s\t' "$ip")
         fi
         printf '%s' "$line" > "$GEO_CACHE" 2>/dev/null
     else
@@ -974,8 +960,10 @@ function Menu {
     echo ""
     if [ "$geo_info" = "-" ]; then
         echo -e "  ${WT}Внешний IP: ${YL}Не определено${RS} ${GY}(обновится автоматически)${RS}"
-    else
+    elif [ -n "$geo_info" ]; then
         echo -e "  ${BW}Внешний IP: ${YL}${geo_ip}${RS} ${GY}(${geo_info})${RS}"
+    else
+        echo -e "  ${BW}Внешний IP: ${YL}${geo_ip}${RS}"
     fi
     if [ "$err_count" -gt 0 ]; then
         echo -e "  ${BW}VPN-туннель: ${RD}ПРОБЛЕМЫ${RS} ${GY}(сбоев: ${err_count}, последний: ${last_err})${RS}"
