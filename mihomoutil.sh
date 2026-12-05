@@ -1041,7 +1041,10 @@ function LogsScreen {
     echo ""
     echo -e "  ${DM}Выход из просмотра: Ctrl + C${RS}"
     echo ""
+    stty -echoctl
     journalctl -u mihomo.service -f --no-pager
+    stty echoctl
+    printf '\n\033[36m──────────────────────────────────────────────────\033[0m\n'
     pause
 }
 
