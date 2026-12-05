@@ -667,7 +667,8 @@ function CheckAllProfiles {
     restart_q
     echo ""
     echo ""
-    echo -e "  ${BW}Итог:${RS} рабочих из заполненных — ${GR}$ok из $filled${RS}. Активен Профиль №$prev (как до проверки)."
+    echo -e "  ${BW}Итог:${RS} рабочих из заполненных — ${GR}$ok из $filled${RS}."
+    echo -e "  Активен Профиль №$prev (как до проверки)."
     rm -f "$TEST_LOCK"
     pause
 }
@@ -678,13 +679,15 @@ function ProfilesMenu {
         FrameTitle " ПРОФИЛИ WARP "
         local a=$(active_slot) i pt sp pad st col
         echo ""
-        echo -e "  ${BW}Сейчас активен:${RS} ${GR}Профиль №$a${RS}"
         local ltime=$(cat "$SLOT_STATUS_TIME" 2>/dev/null)
+        local lnote=""
         if [ -n "$ltime" ]; then
-            echo -e "  ${DM}Последняя проверка ($ltime):${RS}  ${GR}●${RS} работал   ${RD}●${RS} не работал   ${GY}○${RS} ещё не проверялся"
-        else
-            echo -e "  ${DM}Последняя проверка (пока не было):${RS}  ${GR}●${RS} работал   ${RD}●${RS} не работал   ${GY}○${RS} ещё не проверялся"
+            lnote="   (проверено: $ltime)"
+        elif [ -s "$SLOT_STATUS_FILE" ]; then
+            lnote="   (проверено: давно)"
         fi
+        echo -e "  ${BW}Сейчас активен:${RS} ${GR}Профиль №$a${RS}${DM}${lnote}${RS}"
+        echo -e "  ${GR}●${RS} работал   ${RD}●${RS} не работал   ${GY}○${RS} ещё не проверялся"
         echo ""
         local sst dot
         for i in 1 2 3 4 5; do
