@@ -1329,19 +1329,18 @@ function Menu {
     echo -e "  ${GY}(${BW}6${GY})${RS} ${WT}${d6}${RS}$(printf '%*s' "$pad" '')${WT}[ ${mode_col}${mode_txt}${RS} ${WT}]${RS}"
     echo -e "  ${GY}(${BW}7${GY})${RS} ${WT}Настройки (туннель, автозапуск, SSH-информер)${RS}"
     echo ""
-    echo -e " ${GY}${div}${RS}"
-    echo -e " ${GY}${div}${RS}"
-    local fk1="[T]-Проверка обхода" fk2="[L]-Логи" fk3="[U]-Обновление" fk4="[H]-Справка"
-    local fw1=$(charlen "$fk1") fw2=$(charlen "$fk2") fw3=$(charlen "$fk3") fw4=$(charlen "$fk4")
-    local fgap=$(( (78 - fw1 - fw2 - fw3 - fw4) / 3 )); [ "$fgap" -lt 2 ] && fgap=2
-    local fg3=$(( 78 - fw1 - fw2 - fw3 - fw4 - 2*fgap )); [ "$fg3" -lt 1 ] && fg3=1
-    local fsp1=$(printf '%*s' "$fgap" '')
-    local fsp2=$(printf '%*s' "$fgap" '')
-    local fsp3=$(printf '%*s' "$fg3" '')
-    echo -e " ${GY}[${BW}T${GY}]${WT}-${GR}Проверка обхода${RS}${fsp1}${GY}[${BW}L${GY}]${WT}-Логи${RS}${fsp2}${GY}[${BW}U${GY}]${WT}-Обновление${RS}${fsp3}${GY}[${BW}H${GY}]${WT}-Справка${RS}"
-    echo -e " ${GY}[${BW}E${GY}]${WT},${GY}[${BW}Enter${GY}]${WT}-${RD}Выход${RS}"
-    echo -e " ${GY}${div}${RS}"
-    echo ""
+    # Нижняя панель клавиш: промежутки и отступ «Выход» считаются от ширины разделителя (78)
+    local k1="[T]-Проверка обхода" k2="[L]-Логи" k3="[U]-Обновление" k4="[H]-Справка"
+    local kx="[E], [Enter]-Выход"
+    local free=$(( 78 - $(charlen "$k1") - $(charlen "$k2") - $(charlen "$k3") - $(charlen "$k4") ))
+    local g=$(( free / 3 )) grm=$(( free % 3 ))
+    local s1 s2 s3 kpad
+    s1=$(printf '%*s' $(( g + (grm > 0 ? 1 : 0) )) '')
+    s2=$(printf '%*s' $(( g + (grm > 1 ? 1 : 0) )) '')
+    s3=$(printf '%*s' "$g" '')
+    kpad=$(printf '%*s' $(( 78 - $(charlen "$kx") )) '')
+    echo -e " ${GY}[${BW}T${GY}]${WT}-${GR}Проверка обхода${RS}${s1}${GY}[${BW}L${GY}]${WT}-Логи${RS}${s2}${GY}[${BW}U${GY}]${WT}-Обновление${RS}${s3}${GY}[${BW}H${GY}]${WT}-Справка${RS}"
+    echo -e " ${kpad}${GY}[${BW}E${GY}]${WT},${GY}[${BW}Enter${GY}]${WT}-${RD}Выход${RS}"
 }
 
 
