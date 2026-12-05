@@ -118,6 +118,16 @@ function restart_q { systemctl restart mihomo > /dev/null 2>&1; }
 TEST_LOCK=/tmp/mihomo_test_lock
 AUTO_PAUSE=/tmp/mihomo_autopause
 AUTO_LAST_TRY=/tmp/mihomo_autolast
+# --- Память о последней проверке профилей: 1=работает, 0=нет, нет записи=не проверялся ---
+SLOT_STATUS_FILE=/tmp/mihomo_slot_status
+
+function save_slot_status {
+    [ -f "$SLOT_STATUS_FILE" ] || : > "$SLOT_STATUS_FILE"
+    sed -i "/^$1=/d" "$SLOT_STATUS_FILE" 2>/dev/null
+    printf '%s=%s\n' "$1" "$2" >> "$SLOT_STATUS_FILE"
+}
+function clear_slot_status { sed -i "/^$1=/d" "$SLOT_STATUS_FILE" 2>/dev/null; }
+function get_slot_status { sed -n "s/^$1=//p" "$SLOT_STATUS_FILE" 2>/dev/null | head -n1; }
 
 function pause_autoswitch { touch "$AUTO_PAUSE" 2>/dev/null; }
 function resume_autoswitch { rm -f "$AUTO_PAUSE" "$AUTO_LAST_TRY" 2>/dev/null; }
@@ -179,13 +189,15 @@ function BackgroundWatchdog {
                 # сначала проверить: жив ли вообще интернет (мимо туннеля)
                 if ! check_internet; then sleep 5; continue; fi
                 local a=$(active_slot) cand ok=0 newslot=""
+                save_slot_status "$a" 0
                 for cand in 1 2 3 4 5; do
                     [ "$cand" = "$a" ] && continue
                     is_filled "$CONF/warp_${cand}.yaml" || continue
                     ln -sfn "$CONF/warp_${cand}.yaml" "$LINK"
                     restart_q
                     sleep 8
-                    if profile_alive; then ok=1; newslot="$cand"; break; fi
+                    if profile_alive; then ok=1; save_slot_status "$cand" 1; newslot="$cand"; break; fi
+                    save_slot_status "$cand" 0
                 done
                 if [ "$ok" = "1" ]; then
                     echo "0" > "$ERR_COUNT_FILE"
@@ -427,6 +439,7 @@ function SwitchProfile {
     sleep 8
     local alive=1
     if [ -n "$(domains_list)" ] && ! profile_alive; then alive=0; fi
+    save_slot_status "$t" "$alive"
     if [ "$alive" = "1" ]; then
         resume_autoswitch
         echo -e "  ${GR}[Готово] Активен Профиль №$t — проверка пройдена, служба перезапущена${RS}"
@@ -493,6 +506,7 @@ function InputKeysSlot {
             if [ "$cmd" = "d" ] || [ "$cmd" = "delete" ] || [ "$cmd" = "clear" ]; then
                 rm -f "$tmp"
                 rm -f "$f"
+                clear_slot_status "$num"
                 if [ "$(active_slot)" = "$num" ]; then
                     for j in 1 2 3 4 5; do
                         if [ "$j" != "$num" ] && [ -s "$CONF/warp_${j}.yaml" ] && ! grep -q "EMPTY-SLOT" "$CONF/warp_${j}.yaml" 2>/dev/null; then ln -sfn "$CONF/warp_${j}.yaml" "$LINK"; break; fi
@@ -561,6 +575,7 @@ function InputKeysSlot {
         rm -f "$tmp" "$tmp.clean" "$tmp.out"
         clear
         echo -e "  ${GR}[Готово] Ключи сохранены в Профиль №$num (прокси: $NPROXY)${RS}"
+        clear_slot_status "$num"
         resume_autoswitch
         echo -e "  ${DM}Файл профиля: $f${RS}"
         sleep 2
@@ -575,6 +590,7 @@ function ClearAll {
     read yn; yn=$(RU2EN "$yn")
     if [ "$yn" != "y" ]; then echo -e "  ${DM}Отменено${RS}"; sleep 1; return; fi
     for i in 1 2 3 4 5; do rm -f "$CONF/warp_${i}.yaml"; done
+    rm -f "$SLOT_STATUS_FILE"
     empty_slot_content 1 > "$SLOT1"
     ln -sfn "$SLOT1" "$LINK"
     restart_q
@@ -594,6 +610,7 @@ function CheckAllProfiles {
     for i in 1 2 3 4 5; do
         if ! is_filled "$CONF/warp_${i}.yaml"; then
             echo -e "  Профиль №$i ... ${GY}[ ПУСТ — пропущен ]${RS}"
+            clear_slot_status "$i"
             continue
         fi
         filled=$((filled+1))
@@ -604,6 +621,7 @@ function CheckAllProfiles {
             sleep 6
         fi
         if [ -n "$(domains_list)" ] && profile_alive; then res=1; else res=0; fi
+        save_slot_status "$i" "$res"
         printf '\r\033[K'
         if [ "$res" = "1" ]; then
             echo -e "  Профиль №$i ... ${GR}[ РАБОТАЕТ ]${RS}"; ok=$((ok+1))
@@ -614,8 +632,10 @@ function CheckAllProfiles {
     ln -sfn "$CONF/warp_${prev}.yaml" "$LINK"
     restart_q
     echo ""
+    echo ""
     echo -e "  ${BW}Итог:${RS} рабочих из заполненных — ${GR}$ok из $filled${RS}. Активен Профиль №$prev (как до проверки)."
     rm -f "$TEST_LOCK"
+    pause
 }
 
 function ProfilesMenu {
@@ -625,7 +645,9 @@ function ProfilesMenu {
         local a=$(active_slot) i pt sp pad st col
         echo ""
         echo -e "  ${BW}Сейчас активен:${RS} ${GR}Профиль №$a${RS}"
+        echo -e "  ${GR}●${RS} работает   ${RD}●${RS} не работает   ${GY}○${RS} ещё не проверялся"
         echo ""
+        local sst dot
         for i in 1 2 3 4 5; do
             if [ "$i" = "$a" ]; then
                 col="${GY}(${GR}$i${GY})${RS} ${GR}Выбран профиль №$i${RS}"
@@ -640,9 +662,18 @@ function ProfilesMenu {
                 pt="Выбрать профиль №$i"
                 st="${RD}[ ПУСТ ]${RS}"; stt="[ ПУСТ ]"
             fi
-            pad=$(( 46 - 6 - $(charlen "$pt") - $(charlen "$stt") )); [ "$pad" -lt 1 ] && pad=1
+            if ! is_filled "$CONF/warp_${i}.yaml"; then
+                dot="${DM}○${RS}"
+            elif [ "$(get_slot_status "$i")" = "1" ]; then
+                dot="${GR}●${RS}"
+            elif [ "$(get_slot_status "$i")" = "0" ]; then
+                dot="${RD}●${RS}"
+            else
+                dot="${GY}○${RS}"
+            fi
+            pad=$(( 44 - 6 - $(charlen "$pt") - $(charlen "$stt") )); [ "$pad" -lt 1 ] && pad=1
             sp=$(printf '%*s' "$pad" '')
-            echo -e "  ${col}${sp}${st}  ${GY}|${RS}  ${GY}(${YL}$i$i${GY})${RS} ${YL}Изменить${RS} / ${RD}Удалить${RS}"
+            echo -e "  ${dot} ${col}${sp}${st}  ${GY}|${RS}  ${GY}(${YL}$i$i${GY})${RS} ${YL}Изменить${RS} / ${RD}Удалить${RS}"
         done
         echo ""
         echo -e "  ${GY}(${BW}6${GY})${RS} ${WT}Проверить все профили${RS} ${GY}(какой живой)${RS}"
