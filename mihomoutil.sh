@@ -590,7 +590,7 @@ function FullCheckMenu {
 
 function VpnCheckMenu {
     clear
-    FrameTitle "  "
+    FrameTitle " ПРОВЕРКА ОБХОДА "
     echo ""
     local a=$(active_slot)
     if ! svc_on; then
@@ -1330,7 +1330,16 @@ function Menu {
     echo -e "  ${GY}(${BW}7${GY})${RS} ${WT}Настройки (туннель, автозапуск, SSH-информер)${RS}"
     echo ""
     echo -e " ${GY}${div}${RS}"
-    echo -e " ${GY}[${BW}E${GY}]${WT},${GY}[${BW}Enter${GY}]${WT}-${RD}Выход${RS}     ${GY}[${BW}T${GY}]${WT}-${GR}${RS} ${GY}[${BW}L${GY}]${WT}-Логи ${GY}[${BW}U${GY}]${WT}-Обновление ${GY}[${BW}H${GY}]${WT}-Справка${RS}"
+    echo -e " ${GY}${div}${RS}"
+    local fk1="[T]-Проверка обхода" fk2="[L]-Логи" fk3="[U]-Обновление" fk4="[H]-Справка"
+    local fw1=$(charlen "$fk1") fw2=$(charlen "$fk2") fw3=$(charlen "$fk3") fw4=$(charlen "$fk4")
+    local fgap=$(( (78 - fw1 - fw2 - fw3 - fw4) / 3 )); [ "$fgap" -lt 2 ] && fgap=2
+    local fg3=$(( 78 - fw1 - fw2 - fw3 - fw4 - 2*fgap )); [ "$fg3" -lt 1 ] && fg3=1
+    local fsp1=$(printf '%*s' "$fgap" '')
+    local fsp2=$(printf '%*s' "$fgap" '')
+    local fsp3=$(printf '%*s' "$fg3" '')
+    echo -e " ${GY}[${BW}T${GY}]${WT}-${GR}Проверка обхода${RS}${fsp1}${GY}[${BW}L${GY}]${WT}-Логи${RS}${fsp2}${GY}[${BW}U${GY}]${WT}-Обновление${RS}${fsp3}${GY}[${BW}H${GY}]${WT}-Справка${RS}"
+    echo -e " ${GY}[${BW}E${GY}]${WT},${GY}[${BW}Enter${GY}]${WT}-${RD}Выход${RS}"
     echo -e " ${GY}${div}${RS}"
     echo ""
 }
