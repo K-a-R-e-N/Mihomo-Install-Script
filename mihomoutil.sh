@@ -1330,25 +1330,7 @@ function Menu {
     echo -e "  ${GY}(${BW}7${GY})${RS} ${WT}Настройки (туннель, автозапуск, SSH-информер)${RS}"
     echo ""
     echo -e " ${GY}${div}${RS}"
-    # Нижние клавиши: промежутки считаются из ширин строк, а не набиты руками
-    local k1="${GY}[${BW}T${GY}]${WT}-${GR}Проверка обхода${RS}"
-    local k2="${GY}[${BW}L${GY}]${WT}-Логи${RS}"
-    local k3="${GY}[${BW}U${GY}]${WT}-Обновление${RS}"
-    local k4="${GY}[${BW}H${GY}]${WT}-Справка${RS}"
-    local n1=$(charlen "[T]-Проверка обхода")
-    local n2=$(charlen "[L]-Логи")
-    local n3=$(charlen "[U]-Обновление")
-    local n4=$(charlen "[H]-Справка")
-    local tot=$(( n1 + n2 + n3 + n4 ))
-    local gap=$(( (78 - tot) / 3 )); [ "$gap" -lt 1 ] && gap=1
-    local rem=$(( 78 - tot - gap * 3 ))
-    local g1=$gap g3=$gap
-    [ "$rem" -ge 1 ] && g1=$(( g1 + 1 ))
-    [ "$rem" -ge 2 ] && g3=$(( g3 + 1 ))
-    echo -e " ${k1}$(printf '%*s' "$g1" '')${k2}$(printf '%*s' "$gap" '')${k3}$(printf '%*s' "$g3" '')${k4}"
-    local ex="${GY}[${BW}E${GY}]${WT},${GY}[${BW}Enter${GY}]${WT}-${RD}Выход${RS}"
-    local exlen=$(charlen "[E], [Enter]-Выход")
-    echo -e " $(printf '%*s' $(( 78 - exlen )) '')${ex}"
+    echo -e " ${GY}[${BW}T${GY}]${WT}-${GR}Проверка обхода${RS}  ${GY}[${BW}L${GY}]${WT}-Логи${RS}  ${GY}[${BW}U${GY}]${WT}-Обновление${RS}  ${GY}[${BW}H${GY}]${WT}-Справка${RS}  ${GY}[${BW}E${GY}]${WT}, ${GY}[${BW}Enter${GY}]${WT}-${RD}Выход${RS}"
     echo -e " ${GY}${div}${RS}"
     echo ""
 }
