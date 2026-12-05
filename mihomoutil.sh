@@ -735,12 +735,11 @@ function ProfilesMenu {
         local ltime=$(cat "$SLOT_STATUS_TIME" 2>/dev/null)
         local lnote=""
         if [ -n "$ltime" ]; then
-            lnote="   (проверено: $ltime)"
+            lnote="   (Последняя общая проверка: $ltime)"
         elif [ -s "$SLOT_STATUS_FILE" ]; then
-            lnote="   (проверено: давно)"
+            lnote="   (Последняя общая проверка: давно)"
         fi
         echo -e "  ${BW}Сейчас активен:${RS} ${GR}Профиль №$a${RS}${DM}${lnote}${RS}"
-        echo -e "  ${GR}●${RS} работал   ${RD}●${RS} не работал   ${GY}○${RS} ещё не проверялся"
         echo ""
         local sst dot
         for i in 1 2 3 4 5; do
@@ -770,6 +769,10 @@ function ProfilesMenu {
             sp=$(printf '%*s' "$pad" '')
             echo -e "  ${dot} ${col}${sp}${st}  ${GY}|${RS}  ${GY}(${YL}$i$i${GY})${RS} ${YL}Изменить${RS} / ${RD}Удалить${RS}"
         done
+        echo ""
+        echo -e "           ${DM}┌────────────── Обозначение статусов ──────────────┐${RS}"
+        echo -e "           ${DM}│${RS}  ${GR}●${RS} работал   ${RD}●${RS} не работал   ${GY}○${RS} ещё не проверялся  ${DM}│${RS}"
+        echo -e "           ${DM}└──────────────────────────────────────────────────┘${RS}"
         echo ""
         echo -e "  ${GY}(${BW}6${GY})${RS} ${WT}Проверить все профили${RS} ${GY}(какой живой)${RS}"
         echo -e "  ${GY}(${BW}0${GY})${RS} ${WT}Назад${RS} ${GY}(или Enter)${RS}"
