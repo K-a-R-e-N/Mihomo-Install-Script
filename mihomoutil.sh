@@ -225,15 +225,6 @@ function get_act {
     printf '%s' "$_a"
 }
 function pause { local _p; echo -n "Нажмите Enter для возврата..."; read _p; }
-# --- Пауза с возможностью открыть живые логи ядра клавишей L ---
-function pause_logs {
-    local _p
-    echo -n "Нажмите Enter для возврата, L — живые логи ядра..."
-    read -r -s -n 1 _p
-    case "$_p" in
-        l|L|д|Д) LogsScreen ;;
-    esac
-}
 
 # --- Анимация ожидания: печатает точки, пока идёт проверка профиля ---
 PROGRESS_PID=""
@@ -583,7 +574,7 @@ function FullCheckMenu {
             [ "$dead_n" -gt 0 ] && echo -e "  ${DM}Мёртвых (не отвечают даже напрямую): ${dead_n}${RS}"
             echo -e "  ${DM}Недоступные — проблема этих сайтов, не туннеля${RS}"
         else
-            echo -e "  ${RD}Итог: СБОЕВ $fails из ${total}. Детали — клавиша L (логи, работает и на этом экране)${RS}"
+            echo -e "  ${RD}Итог: СБОЕВ $fails из ${total}. Детали — клавиша L (логи)${RS}"
             [ "$dead_n" -gt 0 ] && echo -e "  ${DM}Мёртвых (не отвечают даже напрямую): ${dead_n} — в сбои не учтены${RS}"
         fi
     elif [ "$dead_n" -gt 0 ]; then
@@ -594,7 +585,7 @@ function FullCheckMenu {
     fi
     done
     echo ""
-    pause_logs
+    pause
 }
 
 function VpnCheckMenu {
@@ -645,8 +636,10 @@ function VpnCheckMenu {
         if [ "$warp" = "on" ] || [ "$warp" = "plus" ]; then
             [ -n "$extip" ] && echo -e "  Внешний адрес туннеля: ${CY}$extip${RS}"
         else
-            echo -e "  ${DM}Справка: trace показал warp=${warp:-off} — запрос к Cloudflare ушёл мимо туннеля,"
-            echo -e "  ${DM}на работу обхода не влияет${RS}"
+            echo ""
+            echo -e "  ${DM}Примечание: служебный запрос к Cloudflare прошёл мимо туннеля (warp=${warp:-off}).${RS}"
+            echo -e "  ${DM}Это не поломка — Cloudflare просто не входит в список обхода.${RS}"
+            echo -e "  ${DM}О работе обхода судите по строке «Доступно через туннель» выше, а не по этой.${RS}"
         fi
     elif [ -z "$trace" ]; then
         echo -e "  ${RD}[ВНИМАНИЕ] Туннель не отвечает — обход не работает${RS}"
@@ -661,8 +654,10 @@ function VpnCheckMenu {
         if [ "$warp" = "on" ] || [ "$warp" = "plus" ]; then
             echo -e "  ${DM}Справка: trace показал warp=on — туннель поднят, но сайты не отвечают${RS}"
         else
-            echo -e "  ${DM}Справка: trace показал warp=${warp:-off} — запрос к Cloudflare ушёл мимо туннеля,"
-            echo -e "  ${DM}на работу обхода не влияет${RS}"
+            echo ""
+            echo -e "  ${DM}Примечание: служебный запрос к Cloudflare прошёл мимо туннеля (warp=${warp:-off}).${RS}"
+            echo -e "  ${DM}Это не поломка — Cloudflare просто не входит в список обхода.${RS}"
+            echo -e "  ${DM}О работе обхода судите по строке «Доступно через туннель» выше, а не по этой.${RS}"
         fi
     fi
     echo ""
