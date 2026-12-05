@@ -121,6 +121,8 @@ AUTO_LAST_TRY=/tmp/mihomo_autolast
 # --- Память о последней проверке профилей: 1=работает, 0=нет, нет записи=не проверялся ---
 SLOT_STATUS_FILE=$CONF/.slot_status
 SLOT_STATUS_TIME=$CONF/.slot_checked
+# --- Память о последней проверке сайтов: ok=доступен, fail=нет, нет записи=не проверялся ---
+SITE_STATUS_FILE=$CONF/.site_status
 # --- Перенос памяти статусов из /tmp (старое расположение) ---
 if [ -f /tmp/mihomo_slot_status ] && [ ! -f "$SLOT_STATUS_FILE" ]; then
     mv -f /tmp/mihomo_slot_status "$SLOT_STATUS_FILE" 2>/dev/null
@@ -309,19 +311,24 @@ function HelpScreen {
     pause
 }
 
-function ViewSites {
-    clear
-    FrameTitle " СПИСОК САЙТОВ В ОБХОДЕ "
-    echo ""
-    local n=0 d
-    while read -r d; do
-        [ -z "$d" ] && continue
-        n=$((n+1))
-        echo -e "   ${GY}(${BW}$n${GY})${RS} ${WT}$d${RS}"
-    done < <(domains_list)
-    [ "$n" -eq 0 ] && echo -e "   ${RD}Список пуст${RS}"
-    echo ""
-    pause
+# --- Кружок статуса сайта из памяти: зелёный/красный/серый ---
+function site_dot {
+    local d="$1" st
+    st=$(awk -v D="$d" '$1==D{print $2}' "$SITE_STATUS_FILE" 2>/dev/null)
+    case "$st" in
+        ok)   printf '%s●%s' "$GR" "$RS" ;;
+        fail) printf '%s●%s' "$RD" "$RS" ;;
+        *)    printf '%s○%s' "$GY" "$RS" ;;
+    esac
+}
+function save_site_status {
+    local d="$1" st="$2"
+    [ -f "$SITE_STATUS_FILE" ] || : > "$SITE_STATUS_FILE"
+    if grep -q "^${d} " "$SITE_STATUS_FILE" 2>/dev/null; then
+        sed -i "s|^${d} .*|${d} ${st}|" "$SITE_STATUS_FILE"
+    else
+        printf '%s %s\n' "$d" "$st" >> "$SITE_STATUS_FILE"
+    fi
 }
 
 function SitesMenu {
@@ -329,16 +336,27 @@ function SitesMenu {
         clear
         FrameTitle " САЙТЫ В ОБХОДЕ "
         echo ""
-        local n_dom=$(domains_list | grep -c .)
-        echo -e "  ${GY}(${BW}1${GY})${RS} ${WT}Показать список сайтов${RS}"
-        local pad=$(( 57 - 7 - $(charlen "Проверить доступность сайтов") )); [ "$pad" -lt 1 ] && pad=1
-        echo -e "  ${GY}(${BW}2${GY})${RS} ${WT}Проверить доступность сайтов${RS}$(printf '%*s' "$pad" '')${WT}[ ${CY}Доменов: ${n_dom}${RS} ${WT}]${RS}"
-        echo ""
-        echo -e "  ${GY}(${BW}0${GY})${RS} ${DM}Назад (или Enter)${RS}"
+        local doms=() d n_dom
+        while IFS= read -r d; do [ -n "$d" ] && doms+=("$d"); done < <(domains_list)
+        n_dom=${#doms[@]}
+        if [ "$n_dom" -eq 0 ]; then
+            echo -e "  ${YL}Список пуст — добавьте домены в пунктах 2 и 3 главного меню${RS}"
+            echo ""
+            echo -e "  ${GY}(${BW}0${GY})${RS} ${DM}Назад (или Enter)${RS}"
+        else
+            for d in "${doms[@]}"; do
+                printf '  %b %s\n' "$(site_dot "$d")" "$d"
+            done
+            echo ""
+            echo -e "  ${DM}${GR}●${DM} работал   ${RD}●${DM} не работал   ○ ещё не проверялся${RS}"
+            echo ""
+            local pad=$(( 57 - 7 - $(charlen "Проверить доступность сайтов") )); [ "$pad" -lt 1 ] && pad=1
+            echo -e "  ${GY}(${BW}1${GY})${RS} ${WT}Проверить доступность сайтов${RS}$(printf '%*s' "$pad" '')${WT}[ ${CY}Доменов: ${n_dom}${RS} ${WT}]${RS}"
+            echo -e "  ${GY}(${BW}0${GY})${RS} ${DM}Назад (или Enter)${RS}"
+        fi
         local a=$(get_act)
         case "$a" in
-            1) ViewSites ;;
-            2) FullCheckMenu ;;
+            1) [ "$n_dom" -gt 0 ] && FullCheckMenu ;;
             ""|0) return ;;
             *) echo -e "  ${RD}[ОШИБКА] Неверный ввод — повторите${RS}"; sleep 1 ;;
         esac
@@ -444,7 +462,7 @@ function RemoveSiteMenu {
 
 function FullCheckMenu {
     clear
-    FrameTitle " ПРОВЕРКА ДОСТУПНОСТИ САЙТОВ "
+    FrameTitle " САЙТЫ В ОБХОДЕ "
     echo ""
     local doms=() d code pid key stopped=0
     local n=0 ok_n=0 fails=0 total=0 si=0
@@ -462,7 +480,7 @@ function FullCheckMenu {
     for d in "${doms[@]}"; do
         n=$((n+1))
         si=0; stopped=0
-        printf '  %-28s проверяю %s ' "$d" "${sp[$si]}"
+        printf '  %b %-28s проверяю %s ' "$(site_dot "$d")" "$d" "${sp[$si]}"
         curl -4 -s -o /dev/null -w "%{http_code}" --socks5-hostname 127.0.0.1:$PROXY_PORT --connect-timeout 6 "https://$d" > /tmp/mihomo_site_code 2>/dev/null &
         pid=$!
         while kill -0 "$pid" 2>/dev/null; do
@@ -476,20 +494,22 @@ function FullCheckMenu {
                 break
             fi
             si=$(( (si + 1) % 10 ))
-            printf '\r  %-28s проверяю %s ' "$d" "${sp[$si]}"
+            printf '\r  %b %-28s проверяю %s ' "$(site_dot "$d")" "$d" "${sp[$si]}"
         done
         if [ "$stopped" = "1" ]; then
-            printf '\r  %-28s %s[ ОСТАНОВЛЕНО ]%s\n' "$d" "$YL" "$RS"
+            printf '\r  %b %-28s %s[ ОСТАНОВЛЕНО ]%s\n' "$(site_dot "$d")" "$d" "$YL" "$RS"
             n=$((n-1))
             break
         fi
         code=$(cat /tmp/mihomo_site_code 2>/dev/null)
         case "$code" in
             200|301|302|403)
-                printf '\r  %-28s %s[ ДОСТУПЕН ]%s\n' "$d" "$GR" "$RS"
+                printf '\r  %s● %-28s %s[ ДОСТУПЕН ]%s\n' "$GR" "$d" "$GR" "$RS"
+                save_site_status "$d" ok
                 ok_n=$((ok_n+1)) ;;
             *)
-                printf '\r  %-28s %s[ НЕДОСТУПЕН ]%s  %s(HTTP: %s)%s\n' "$d" "$RD" "$RS" "$DM" "$code" "$RS"
+                printf '\r  %s● %-28s %s[ НЕДОСТУПЕН ]%s  %s(HTTP: %s)%s\n' "$RD" "$d" "$RD" "$RS" "$DM" "$code" "$RS"
+                save_site_status "$d" fail
                 fails=$((fails+1)) ;;
         esac
     done
@@ -530,7 +550,7 @@ function VpnCheckMenu {
         echo -e "  ${GR}[Готово] VPN-туннель работает — сайты через обход доступны${RS}"
     else
         echo -e "  ${RD}[ВНИМАНИЕ] VPN-туннель не работает — сайты через обход недоступны${RS}"
-        echo -e "  ${YL}Подробно по каждому сайту: пункт 1 — проверка доступности${RS}"
+        echo -e "  ${YL}Подробно по каждому сайту: раздел «Сайты в обходе»${RS}"
     fi
     echo ""
     pause
@@ -1177,7 +1197,7 @@ function Menu {
     echo -e "  ${GY}(${BW}7${GY})${RS} ${WT}Настройки (туннель, автозапуск, SSH-информер)${RS}"
     echo ""
     echo -e " ${GY}${div}${RS}"
-    echo -e " ${GY}[${BW}E${GY}]${WT},${GY}[${BW}Enter${GY}]${WT}-${RD}Выход${RS}   ${GY}[${BW}T${GY}]${WT}-${GR}Проверка WARP VPN${RS} ${GY}[${BW}L${GY}]${WT}-Логи ${GY}[${BW}U${GY}]${WT}-Обновление ${GY}[${BW}H${GY}]${WT}-Справка${RS}"
+    echo -e " ${GY}[${BW}E${GY}]${WT},${GY}[${BW}Enter${GY}]${WT}-${RD}Выход${RS}   ${GY}[${BW}T${GY}]${WT}-${GR}Проверка обхода${RS} ${GY}[${BW}L${GY}]${WT}-Логи ${GY}[${BW}U${GY}]${WT}-Обновление ${GY}[${BW}H${GY}]${WT}-Справка${RS}"
     echo -e " ${GY}${div}${RS}"
     echo ""
 }
